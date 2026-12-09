@@ -9,8 +9,10 @@ import httpx
 
 from .models import AppSettings, LanguageMode, QueryItem, ScenePlan
 
-# Entity & place dictionary: Vietnamese / Romanized -> Japanese (日本語)
-JP_ENTITY_MAP: dict[str, str] = {
+# Fine-grained Vietnamese/English -> Japanese news & incident term translator
+# Captures SPECIFIC entities, actions, controversies, numbers & objects so queries stay laser-close to the article!
+JP_TERM_MAP: dict[str, str] = {
+    # Places & landmarks
     "nhật bản": "日本",
     "nhật": "日本",
     "japan": "日本",
@@ -29,19 +31,23 @@ JP_ENTITY_MAP: dict[str, str] = {
     "kobe": "神戸",
     "shibuya": "渋谷",
     "shinjuku": "新宿",
+    "kabukicho": "歌舞伎町",
     "akihabara": "秋葉原",
     "ginza": "銀座",
     "asakusa": "浅草",
     "harajuku": "原宿",
     "ikebukuro": "池袋",
+    "gion": "祇園",
+    "kiyomizu": "清水寺",
+    "kawaguchiko": "河口湖",
     "núi phú sĩ": "富士山",
     "phú sĩ": "富士山",
     "fuji": "富士山",
+    "narita": "成田空港",
+    "haneda": "羽田空港",
+    # Brands / institutions
     "shinkansen": "新幹線",
     "tàu siêu tốc": "新幹線",
-    "đồng yên": "円",
-    "yên nhật": "円",
-    "yen": "円",
     "konbini": "コンビニ",
     "cửa hàng tiện lợi": "コンビニ",
     "seven eleven": "セブンイレブン",
@@ -58,203 +64,267 @@ JP_ENTITY_MAP: dict[str, str] = {
     "rakuten": "楽天",
     "don quijote": "ドンキホーテ",
     "yoshinoya": "吉野家",
-    "muji": "無印良品",
+    "sukiya": "すき家",
+    "sushiro": "スシロー",
+    "kura sushi": "くら寿司",
+    "mcdonald": "マクドナルド 日本",
     "jr": "JR",
     "nhk": "NHK",
+    "boj": "日銀",
+    "ngân hàng nhật bản": "日銀",
     "thủ tướng nhật": "首相 日本",
     "chính phủ nhật": "日本政府",
-    "ngân hàng nhật bản": "日銀",
-    "boj": "日銀",
+    # Specific viral / shocking news objects & events
+    "giá gạo": "コメ価格 高騰",
+    "thiếu gạo": "令和の米騒動 コメ不足",
+    "gạo dự trữ": "備蓄米",
+    "gạo": "コメ",
+    "siêu thị": "スーパー",
+    "hàng giảm giá": "半額シール 値引き",
+    "tăng giá": "値上げ 物価高",
+    "vật giá": "物価高",
+    "lạm phát": "物価高 インフレ",
+    "đồng yên": "円安",
+    "yên giảm": "円安 急落",
+    "yên yếu": "円安",
+    "yên nhật": "円",
+    "xe buýt": "市バス バス",
+    "quá tải": "大混雑 限界",
+    "du khách": "外国人観光客",
+    "khách nước ngoài": "外国人観光客",
+    "khách du lịch": "観光客",
+    "chặn tầm nhìn": "黒い幕 富士山",
+    "hàng rào": "黒い幕 立ち入り禁止",
+    "chụp ảnh": "迷惑撮影 撮影スポット",
+    "xả rác": "ポイ捨て ゴミ問題",
+    "trèo rào": "侵入 迷惑行為",
+    "phá hoại": "器物損壊 迷惑行為",
+    "liếm chai": "ペロペロ 迷惑動画",
+    "bẩn": "不衛生 異物混入",
+    "ngộ độc": "食中毒",
+    "dị vật": "異物混入",
+    "chuột": "ネズミ 異物混入",
     "thực tập sinh": "技能実習生",
-    "tokutei": "特定技能",
     "kỹ năng đặc định": "特定技能",
+    "tokutei": "特定技能",
+    "bỏ trốn": "失踪 技能実習生",
+    "nợ lương": "賃金未払い ブラック企業",
+    "thiếu nhân lực": "人手不足 深刻",
+    "thiếu lao động": "人手不足 倒産",
+    "phá sản": "倒産 閉店",
+    "đóng cửa": "閉店 廃業",
+    "sa thải": "リストラ 解雇",
+    "tăng ca": "残業 過労",
+    "làm thêm giờ": "残業 過労死",
+    "công ty đen": "ブラック企業",
+    "black company": "ブラック企業",
+    "karoshi": "過労死",
+    "áp lực": "ストレス 限界",
+    "tự tử": "自殺 過労",
+    "cô đơn": "孤独 孤独死",
+    "chết cô độc": "孤独死",
+    "hikikomori": "引きこもり",
+    "nhà bỏ hoang": "空き家 放置",
+    "akiya": "空き家",
+    "già hóa": "高齢化 超高齢社会",
+    "tỷ lệ sinh": "少子化 異次元",
+    "người già": "高齢者",
+    "cảnh sát": "警察 逮捕",
+    "bắt giữ": "逮捕 現行犯",
+    "truy đuổi": "逃走 追跡 パトカー",
+    "trộm cắp": "窃盗 万引き 防犯カメラ",
+    "cướp": "強盗 闇バイト",
+    "lừa đảo": "詐欺 特殊詐欺",
+    "bạo lực": "暴行 喧嘩",
+    "đâm": "刺殺 通り魔 事件",
+    "án mạng": "殺人事件 現場",
+    "tấn công": "襲撃 事件",
+    "yakuza": "暴力団 ヤクザ",
+    "tai nạn": "事故 ドラレコ 瞬間",
+    "đâm xe": "暴走 衝突 事故",
+    "tài xế già": "高齢者 暴走 逆走",
+    "đi ngược chiều": "逆走 危険運転",
+    "xe đạp": "自転車 違反 取り締まり",
+    "nghe điện thoại": "ながらスマホ 罰則",
+    "phạt tiền": "反則金 厳罰化",
+    "luật mới": "法改正 厳罰化",
+    "tàu điện": "電車 満員電車 遅延",
+    "nhảy tàu": "人身事故 電車",
+    "quấy rối": "痴漢 逮捕",
+    "động đất": "地震 揺れ 瞬間",
+    "sóng thần": "津波 避難 警報",
+    "bão": "台風 暴風 被害",
+    "lũ lụt": "冠水 洪水 氾濫",
+    "sạt lở": "土砂崩れ 瞬間",
+    "cháy": "火災 炎上 現場",
+    "nắng nóng": "猛暑 酷暑 熱中症",
+    "tuyết rơi": "大雪 立ち往生",
+    "gấu tấn công": "クマ 襲撃 出没",
+    "gấu": "クマ 出没 被害",
+    "hươu": "奈良の鹿 蹴る 迷惑",
+    "bắt nạt": "いじめ 学校 問題",
+    "học sinh": "高校生 学生",
+    "giáo viên": "教師 不祥事",
     "du học sinh": "留学生 日本",
-    "người việt tại nhật": "ベトナム人 日本",
-    "người nước ngoài": "外国人 日本",
-    "cảnh sát nhật": "日本 警察",
-    "cứu hỏa": "消防 日本",
-    "yakuza": "暴力団",
-    "izakaya": "居酒屋",
+    "người việt": "ベトナム人 日本",
+    "nhà hàng": "飲食店",
+    "quán ăn": "飲食店",
     "ramen": "ラーメン",
     "sushi": "寿司",
-    "wagyu": "和牛",
-    "matcha": "抹茶",
-    "hoa anh đào": "桜 日本",
-    "sakura": "桜 日本",
-    "onsen": "温泉 日本",
-    "suối nước nóng": "温泉 日本",
-    "akiya": "空き家 日本",
-    "nhà bỏ hoang": "空き家 日本",
-    "hikikomori": "ひきこもり",
-    "karoshi": "過労死",
-    "black company": "ブラック企業",
-    "công ty đen": "ブラック企業",
-    "anime": "アニメ 日本",
-    "manga": "漫画 日本",
-    "idol": "アイドル 日本",
-    "sumo": "相撲",
-    "koushien": "甲子園",
+    "izakaya": "居酒屋",
+    "rác thải": "ゴミ屋敷 ポイ捨て",
+    "thuế": "増税 税金 怒り",
+    "biểu tình": "デモ 抗議 日本",
+    "bầu cử": "選挙 政権",
+    "bê bối": "スキャンダル 不祥事 謝罪",
+    "xin lỗi": "謝罪会見 炎上",
+    "cúi đầu": "謝罪会見",
+    "robot": "ロボット 人手不足",
+    "trí tuệ nhân tạo": "AI 日本",
+    "mạng xã hội": "SNS 炎上 拡散",
+    "viral": "拡散 炎上 バズ",
 }
 
-# Pure Japan-News & Japan-B-Roll concept bank (all direct & substitute queries are 100% Japan-grounded!)
+# Raw, shocking, eyewitness-focused Japan News & Dramatic B-Roll bank
 JP_CONCEPT_BANK: list[dict[str, Any]] = [
     {
-        "triggers": ["yên", "tỷ giá", "lạm phát", "tăng giá", "vật giá", "giá gạo", "gạo", "siêu thị", "đắt đỏ", "chi tiêu", "円安", "物価高", "値上げ", "コメ", "スーパー"],
-        "theme": "Kinh tế Nhật: Đồng Yên & Vật giá leo thang",
-        "direct_ja": "物価高 値上げ スーパー ニュース 日本",
-        "direct_en": "Japan inflation weak yen supermarket news",
+        "triggers": ["gạo", "giá gạo", "thiếu gạo", "vật giá", "tăng giá", "lạm phát", "siêu thị", "đắt đỏ", "chi tiêu", "yên", "円安", "物価高", "値上げ", "コメ", "米騒動"],
+        "theme": "Bão giá, Thiếu gạo & Cơn sốc vật giá Nhật",
+        "direct_ja": "物価高 値上げ 悲鳴 スーパー 実態 ニュース",
+        "shock_ja": "令和の米騒動 コメ高騰 棚が空 怒り ニュース",
+        "direct_en": "Japan rice shortage inflation crisis news",
         "substitutes": [
-            ("日本 スーパー 買い物 物価高 値札 ニュース", "B-roll người Nhật đi siêu thị, cận cảnh bảng giá thực phẩm tăng — dùng cho mọi tin vật giá/lạm phát"),
-            ("円安 為替 ボード 東京 ニュース 映像", "Cảnh bảng tỷ giá đồng Yên/USD & phố tài chính Tokyo làm nền cho tin kinh tế Nhật"),
-            ("日本の買い物客 商店街 街の声 インタビュー", "Cảnh phố mua sắm (Shotengai) và phản ứng người dân Nhật để cắt xen khi phân tích đời sống"),
+            ("スーパー 値上げ 棚が空 客の悲鳴 ニュース 映像", "Cảnh thật kệ hàng siêu thị Nhật trống trơn / bảng giá tăng sốc kèm phản ứng bức xúc của người dân"),
+            ("半額シール 争奪戦 スーパー 節約 生活苦 ニュース", "Cảnh thực tế người Nhật chờ dán tem giảm giá nửa đêm/chiều tối — đánh mạnh vào cảm giác thắt chặt chi tiêu"),
+            ("円安 急落 為替 衝撃 ニュース 日本経済", "Cảnh bảng tỷ giá đồng Yên lao dốc kèm không khí khẩn trương trên bản tin kinh tế Nhật"),
         ],
     },
     {
-        "triggers": ["du lịch", "du khách", "quá tải", "khách nước ngoài", "inbound", "overtourism", "sân bay", "narita", "haneda", "kyoto", "phú sĩ", "インバウンド", "オーバーツーリズム", "観光客", "外国人観光客"],
-        "theme": "Du lịch Nhật Bản & Quá tải du khách (Overtourism)",
-        "direct_ja": "オーバーツーリズム 外国人観光客 ニュース 日本",
-        "direct_en": "Japan overtourism foreign tourists news footage",
+        "triggers": ["du lịch", "du khách", "quá tải", "khách nước ngoài", "inbound", "overtourism", "kyoto", "phú sĩ", "gion", "chặn", "hàng rào", "インバウンド", "オーバーツーリズム", "観光客", "迷惑"],
+        "theme": "Cơn ác mộng Quá tải du lịch & Khách gây rối tại Nhật",
+        "direct_ja": "オーバーツーリズム 迷惑 外国人観光客 怒り ニュース",
+        "shock_ja": "外国人観光客 迷惑行為 マナー違反 激撮 現場 日本",
+        "direct_en": "Japan overtourism bad tourists chaos news",
         "substitutes": [
-            ("京都 清水寺 嵐山 観光客 混雑 映像", "B-roll phố cổ Kyoto đông nghẹt du khách — thay thế cực chuẩn cho mọi tin quá tải du lịch"),
-            ("浅草 渋谷 外国人観光客 街歩き 4K", "Cảnh du khách quốc tế đi dạo Asakusa/Shibuya tạo bối cảnh inbound tại Nhật"),
-            ("成田空港 羽田空港 到着ロビー 外国人 ニュース", "Cảnh sân bay Narita/Haneda đông đúc thay thế cho đoạn nói về lượng khách tăng kỷ lục"),
+            ("京都 市バス 乗れない 大混雑 住民の怒り ニュース", "Cảnh thật người dân Kyoto không chen nổi lên xe buýt, bức xúc trước đám đông du khách quá tải"),
+            ("富士山 撮影スポット 危険横断 迷惑 外国人 激撮", "Cảnh quay thực tế du khách băng qua đường nguy hiểm/trèo rào chụp ảnh núi Phú Sĩ gây phẫn nộ"),
+            ("外国人観光客 トラブル 注意 喧嘩 渋谷 京都 現場", "Clip thật xung đột/nhắc nhở du khách thiếu ý thức trên đường phố Nhật — tăng độ thật & kịch tính"),
         ],
     },
     {
-        "triggers": ["động đất", "sóng thần", "bão", "núi lửa", "thiên tai", "cảnh báo", "lũ lụt", "tuyết", "nắng nóng", "sốc nhiệt", "地震", "津波", "台風", "猛暑", "熱中症", "災害"],
-        "theme": "Thiên tai, Thời tiết & Cảnh báo tại Nhật Bản",
-        "direct_ja": "日本 地震 台風 災害 ニュース 映像",
-        "direct_en": "Japan earthquake typhoon weather alert news",
+        "triggers": ["cảnh sát", "bắt giữ", "tội phạm", "trộm", "cướp", "lừa đảo", "vụ án", "bạo lực", "đâm", "án mạng", "phá hoại", "vi phạm", "luật mới", "phạt", "逮捕", "事件", "警察", "強盗", "詐欺", "防犯カメラ"],
+        "theme": "Tội phạm, Bắt giữ & Camera hiện trường tại Nhật",
+        "direct_ja": "逮捕 瞬間 防犯カメラ 事件 現場 ニュース 日本",
+        "shock_ja": "現行犯逮捕 逃走 追跡 現場 衝撃映像 日本 警察",
+        "direct_en": "Japan crime arrest CCTV police chase news",
         "substitutes": [
-            ("東京 猛暑 街歩き 日傘 ニュース 映像", "B-roll người dân Tokyo dưới thời tiết khắc nghiệt dùng cho tin thời tiết/khí hậu Nhật"),
-            ("日本 緊急地震速報 防災 避難 ニュース", "Cảnh bảng cảnh báo thiên tai/phòng chống thiên tai Nhật Bản dùng minh họa an toàn"),
-            ("日本 河川 増水 大雨 気象庁 ニュース", "Cảnh thời tiết xấu/cơ quan khí tượng Nhật Bản (JMA) làm B-roll thời sự"),
+            ("防犯カメラ 捉えた 犯行 瞬間 衝撃 ニュース 日本", "Cảnh trích xuất camera an ninh thật (CCTV) ghi lại khoảnh khắc phạm tội/đột nhập tại Nhật"),
+            ("警察 パトカー 急行 現場 規制線 緊迫 ニュース", "Cảnh hiện trường giăng dây phong tỏa (規制線) và xe cảnh sát Nhật hú còi khẩn cấp — cực thật cho tin vụ án"),
+            ("歌舞伎町 トラブル 警察 出動 現場 騒然", "Cảnh hỗn loạn có cảnh sát Nhật can thiệp tại hiện trường thực tế"),
         ],
     },
     {
-        "triggers": ["lao động", "thiếu nhân lực", "tuyển dụng", "thực tập sinh", "tokutei", "lương", "tăng ca", "làm thêm giờ", "công ty nhật", "sa thải", "thất nghiệp", "nhân viên", "văn phòng", "人手不足", "残業", "給料", "会社員", "サラリーマン", "就職", "ブラック企業"],
-        "theme": "Thị trường lao động, Công sở & Thiếu nhân lực Nhật",
-        "direct_ja": "日本 人手不足 賃上げ 働き方 ニュース",
-        "direct_en": "Japan labor shortage salaryman work culture news",
+        "triggers": ["tai nạn", "giao thông", "đâm xe", "xe đạp", "tàu điện", "shinkansen", "đi ngược chiều", "tài xế", "nghe điện thoại", "bằng lái", "交通", "事故", "ドラレコ", "逆走", "自転車", "違反"],
+        "theme": "Tai nạn, Camera hành trình & Siết luật giao thông Nhật",
+        "direct_ja": "ドラレコ 事故 瞬間 危険運転 ニュース 日本",
+        "shock_ja": "衝撃 ドラレコ 逆走 暴走 衝突 瞬間 日本",
+        "direct_en": "Japan dashcam crash traffic crackdown news",
         "substitutes": [
-            ("東京 サラリーマン 通勤 ラッシュ 品川駅 映像", "Cảnh nhân viên công sở Nhật (Salaryman) đi làm giờ cao điểm ở ga Shinagawa/Tokyo — B-roll kinh điển về lao động Nhật"),
-            ("東京 オフィスビル 夜景 残業 街並み 4K", "Tòa nhà văn phòng Tokyo sáng đèn ban đêm thay thế cho đoạn nói về áp lực/tăng ca tại Nhật"),
-            ("日本 工場 建設現場 外国人労働者 ニュース", "B-roll công trường/nhà máy và lao động nước ngoài tại Nhật cho tin thiếu nhân lực/thực tập sinh"),
+            ("ドラレコ 衝撃 瞬間 危険運転 煽り運転 日本", "Clip camera hành trình (Dashcam) thật tại Nhật ghi lại tình huống suýt va chạm/vi phạm cực sốc"),
+            ("自転車 悪質 違反 警察 取り締まり 現場 ニュース", "Cảnh cảnh sát Nhật bắt phạt trực tiếp người đi xe đạp vi phạm (nghe điện thoại/vượt đèn đỏ) ngoài hiện trường"),
+            ("満員電車 押し込み 大混乱 遅延 現場 東京", "Cảnh nhà ga Tokyo hỗn loạn vì sự cố tàu điện hoặc chen chúc nghẹt thở giờ cao điểm"),
         ],
     },
     {
-        "triggers": ["cảnh sát", "bắt giữ", "tội phạm", "trộm cắp", "lừa đảo", "vụ án", "bạo lực", "vi phạm", "luật mới", "phạt", "tòa án", "逮捕", "事件", "警察", "詐欺", "窃盗", "法律"],
-        "theme": "An ninh, Pháp luật & Vụ án tại Nhật Bản",
-        "direct_ja": "日本 逮捕 事件 警察 ニュース 映像",
-        "direct_en": "Japan police arrest crime news footage",
+        "triggers": ["động đất", "sóng thần", "bão", "lũ lụt", "sạt lở", "cháy", "thiên tai", "nắng nóng", "sốc nhiệt", "tuyết", "地震", "津波", "台風", "火災", "土砂崩れ", "冠水", "猛暑"],
+        "theme": "Thiên tai, Cháy nổ & Khoảnh khắc kinh hoàng tại Nhật",
+        "direct_ja": "衝撃 瞬間 地震 災害 被害 現場 ニュース 日本",
+        "shock_ja": "緊急 災害 揺れ 冠水 火災 現場 撮影 日本",
+        "direct_en": "Japan earthquake disaster caught on camera news",
         "substitutes": [
-            ("日本 パトカー サイレン 警察署 夜景 映像", "B-roll xe cảnh sát Nhật (Patocar) / đồn cảnh sát Tokyo dùng che cắt cực hợp cho tin pháp luật/vụ án"),
-            ("警視庁 霞が関 裁判所 外観 ニュース 映像", "Cảnh Sở Cảnh sát Tokyo (Keishicho) hoặc Tòa án Nhật làm nền khi giải thích điều luật/xét xử"),
-            ("歌舞伎町 新宿 夜 パトロール 街並み", "Cảnh phố đêm Shinjuku/Kabukicho tạo không khí cho tin an ninh trật tự đô thị Nhật"),
+            ("地震 瞬間 激しい揺れ ドラレコ 防犯カメラ 日本", "Clip thật khoảnh khắc rung lắc dữ dội / đồ đạc đổ vỡ từ camera tại Nhật"),
+            ("大雨 冠水 道路 川のように 現場 映像 日本", "Cảnh đường phố Nhật ngập sâu/nước chảy xiết quay trực tiếp từ điện thoại người dân"),
+            ("火災 現場 黒煙 炎上 消防車 騒然 日本", "Cảnh hiện trường hỏa hoạn bốc khói đen và xe cứu hỏa Nhật khẩn cấp"),
         ],
     },
     {
-        "triggers": ["giao thông", "xe đạp", "tàu điện", "shinkansen", "tai nạn", "bằng lái", "ô tô", "taxi", "đường sắt", "jr", "交通", "自転車", "電車", "事故", "新幹線", "運転免許"],
-        "theme": "Giao thông, Đường sắt & Luật giao thông Nhật",
-        "direct_ja": "日本 交通 電車 自転車 ルール ニュース",
-        "direct_en": "Japan traffic train bicycle law news",
+        "triggers": ["lao động", "thiếu nhân lực", "thực tập sinh", "tokutei", "lương", "tăng ca", "làm thêm giờ", "công ty đen", "sa thải", "phá sản", "đóng cửa", "nợ lương", "bỏ trốn", "人手不足", "残業", "ブラック企業", "倒産", "過労"],
+        "theme": "Khủng hoảng Lao động, Công ty đen & Phá sản tại Nhật",
+        "direct_ja": "人手不足 倒産 ブラック企業 実態 ニュース 日本",
+        "shock_ja": "限界 過労 賃金未払い 閉店ラッシュ 実態 日本",
+        "direct_en": "Japan labor crisis karoshi bankruptcies news",
         "substitutes": [
-            ("東京 電車 山手線 ホーム 通勤 映像 4K", "B-roll tàu điện JR Yamanote / sân ga Tokyo cho mọi tin giao thông công cộng Nhật"),
-            ("日本 自転車 通勤 街中 交通ルール ニュース", "Cảnh người Nhật đi xe đạp ngoài phố — thay thế trực quan cho tin phạt/luật xe đạp Nhật"),
-            ("東京 首都高 高速道路 車載 タイムラプス", "Cảnh đường cao tốc Shuto Tokyo cho tin ô tô, taxi, vận tải Nhật"),
+            ("人手不足 閉店 廃業 悲鳴 現場 ニュース 日本", "Phóng sự thực tế chủ quán/doanh nghiệp Nhật kiệt quệ phải đóng cửa vì không tuyển nổi người"),
+            ("東京 終電 疲れ果てた サラリーマン 路上で寝る 現実", "Cảnh thật nhân viên Nhật kiệt sức ngủ gục trên tàu chuyến cuối / vỉa hè Tokyo — phản ánh áp lực công sở cực mạnh"),
+            ("技能実習生 外国人労働者 現場 トラブル 実態 ニュース", "Phóng sự hiện trường về lao động nước ngoài / thực tập sinh tại nhà máy, nông trại Nhật"),
         ],
     },
     {
-        "triggers": ["dân số", "già hóa", "người già", "tỷ lệ sinh", "ít con", "kết hôn", "độc thân", "cô đơn", "chết cô độc", "hưu trí", "少子化", "高齢化", "孤独死", "結婚", "人口減少"],
-        "theme": "Già hóa dân số, Tỷ lệ sinh thấp & Xã hội Nhật",
-        "direct_ja": "日本 少子化 高齢化 人口減少 ニュース",
-        "direct_en": "Japan aging population low birthrate news",
+        "triggers": ["dân số", "già hóa", "người già", "tỷ lệ sinh", "cô đơn", "chết cô độc", "nhà bỏ hoang", "akiya", "hikikomori", "少子化", "高齢化", "孤独死", "空き家", "引きこもり"],
+        "theme": "Khủng hoảng Dân số, Chết cô độc & Làng ma Nhật Bản",
+        "direct_ja": "空き家 放置 孤独死 限界集落 実態 ニュース 日本",
+        "shock_ja": "衝撃 ゴミ屋敷 空き家 崩壊 孤独死 現場 日本",
+        "direct_en": "Japan ghost town akiya kodokushi demographic crisis",
         "substitutes": [
-            ("日本 高齢者 商店街 巣鴨 街並み ニュース", "Cảnh người cao tuổi Nhật tại khu phố Sugamo/chợ truyền thống — B-roll chuẩn cho tin già hóa dân số"),
-            ("日本 地方 過疎化 シャッター商店街 映像", "Cảnh phố mua sắm đóng cửa (Shutter-dori) ở vùng quê Nhật minh họa suy giảm dân số"),
-            ("東京 若者 街頭インタビュー 渋谷 ニュース", "Cảnh giới trẻ Nhật đi bộ & phỏng vấn đường phố Shibuya cho tin hôn nhân/tỷ lệ sinh"),
+            ("崩壊寸前 放置 空き家 近隣住民 怒り ニュース 日本", "Cảnh thật nhà bỏ hoang (Akiya) đổ nát, cỏ mọc um tùm gây nguy hiểm khiến hàng xóm bức xúc"),
+            ("孤独死 特殊清掃 現場 実態 ドキュメンタリー 日本", "Phóng sự thật về đội dọn dẹp hiện trường chết cô độc (Tokushu Seiso) — cực mạnh về cảm xúc xã hội Nhật"),
+            ("シャッター商店街 誰もいない 限界集落 衝撃 日本", "Cảnh phố xá hoang vắng đóng cửa hàng loạt minh họa thực trạng suy giảm dân số Nhật"),
         ],
     },
     {
-        "triggers": ["nhà ở", "bất động sản", "nhà bỏ hoang", "akiya", "thuê nhà", "chung cư", "giá nhà", "xây dựng", "空き家", "不動産", "マンション", "家賃"],
-        "theme": "Nhà ở, Bất động sản & Nhà bỏ hoang (Akiya) Nhật",
-        "direct_ja": "日本 空き家 不動産 マンション 価格 ニュース",
-        "direct_en": "Japan akiya abandoned house real estate news",
+        "triggers": ["ẩm thực", "nhà hàng", "quán ăn", "konbini", "bẩn", "ngộ độc", "dị vật", "chuột", "liếm", "sushi", "ramen", "bê bối", "xin lỗi", "食中毒", "異物混入", "迷惑動画", "炎上", "謝罪"],
+        "theme": "Bê bối Vệ sinh thực phẩm, Quấy phá quán ăn & Xin lỗi tại Nhật",
+        "direct_ja": "飲食店 炎上 異物混入 食中毒 謝罪 ニュース 日本",
+        "shock_ja": "衝撃 迷惑動画 飲食店 炎上 不衛生 実態 日本",
+        "direct_en": "Japan restaurant scandal hygiene viral outrage news",
         "substitutes": [
-            ("日本 住宅街 戸建て 空き家 街並み 映像", "B-roll khu dân cư nhà riêng/nhà cũ Nhật Bản thay thế trực quan cho tin bất động sản/Akiya"),
-            ("東京 タワーマンション 湾岸 ドローン 映像", "Cảnh chung cư cao cấp Tokyo Bay làm B-roll khi nói về giá nhà tăng ở trung tâm"),
+            ("飲食店 迷惑動画 炎上 損害賠償 ニュース 日本", "Bản tin gốc về các vụ quấy phá tại quán sushi băng chuyền/nhà hàng Nhật gây phẫn nộ toàn quốc"),
+            ("企業 謝罪会見 頭を下げる フラッシュ ニュース 日本", "Cảnh lãnh đạo công ty Nhật cúi đầu xin lỗi trước rừng ống kính máy ảnh — cực chuẩn cho mọi tin bê bối/phốt"),
+            ("食中毒 営業停止 保健所 立ち入り ニュース 日本", "Cảnh quán ăn Nhật bị đình chỉ kinh doanh vì mất vệ sinh/ngộ độc thực phẩm"),
         ],
     },
     {
-        "triggers": ["công nghệ", "ai", "robot", "xe điện", "bán dẫn", "chip", "startup", "điện thoại", "mạng xã hội", "tiktok", "youtube", "ロボット", "半導体", "テクノロジー", "SNS"],
-        "theme": "Công nghệ, Robot & Bán dẫn Nhật Bản",
-        "direct_ja": "日本 AI ロボット 最新技術 ニュース",
-        "direct_en": "Japan technology AI robot semiconductor news",
+        "triggers": ["gấu", "gấu tấn công", "hươu", "động vật", "rác", "môi trường", "クマ", "熊", "襲撃", "出没", "鹿"],
+        "theme": "Gấu tấn công khu dân cư & Sự cố động vật tại Nhật",
+        "direct_ja": "クマ 襲撃 出没 瞬間 現場 ニュース 日本",
+        "shock_ja": "衝撃 クマ 市街地 出現 パニック 防犯カメラ 日本",
+        "direct_en": "Japan bear attack caught on camera news",
         "substitutes": [
-            ("日本 ロボット 配膳 カフェ 介護 最新 映像", "B-roll robot phục vụ/chăm sóc người già tại Nhật — thay thế cực sát bối cảnh công nghệ Nhật"),
-            ("秋葉原 東京 電気街 ネオン 夜景 4K", "Cảnh phố điện tử Akihabara Tokyo làm nền cho tin công nghệ/điện tử Nhật"),
-            ("東京 スマホ 歩く人 渋谷 SNS ニュース", "Cảnh người Nhật dùng smartphone trên phố Tokyo cho tin mạng xã hội/AI"),
+            ("クマ 市街地 突進 ドラレコ 防犯カメラ 衝撃 日本", "Clip camera hành trình/CCTV thật ghi lại cảnh gấu lao ra đường phố hoặc tấn công ở khu dân cư Nhật"),
+            ("奈良の鹿 迷惑行為 炎上 現場 ニュース", "Clip hiện trường vụ việc liên quan hươu Nara gây tranh cãi dữ dội tại Nhật"),
         ],
     },
     {
-        "triggers": ["konbini", "cửa hàng tiện lợi", "ẩm thực", "đồ ăn", "ramen", "sushi", "nhà hàng", "quán ăn", "cà phê", "thực phẩm", "ngộ độc", "コンビニ", "飲食店", "ラーメン", "寿司", "グルメ"],
-        "theme": "Ẩm thực, Konbini & Ngành F&B Nhật Bản",
-        "direct_ja": "日本 コンビニ 飲食店 グルメ ニュース",
-        "direct_en": "Japan konbini restaurant food industry news",
+        "triggers": ["học sinh", "trường học", "bắt nạt", "giáo viên", "đại học", "giáo dục", "いじめ", "学校", "教師", "不祥事"],
+        "theme": "Bắt nạt học đường & Bê bối giáo dục tại Nhật",
+        "direct_ja": "学校 いじめ 教師 不祥事 謝罪 ニュース 日本",
+        "shock_ja": "衝撃 いじめ 動画 拡散 炎上 学校 謝罪 日本",
+        "direct_en": "Japan school bullying teacher scandal news",
         "substitutes": [
-            ("日本のコンビニ 店内 夜景 セブン ローソン 4K", "B-roll cửa hàng tiện lợi Nhật (Konbini) sáng đèn ban đêm cho tin bán lẻ/tiêu dùng Nhật"),
-            ("東京 居酒屋 横丁 飲食店 夜景 街歩き", "Cảnh con hẻm quán ăn Izakaya Nhật (Omoide Yokocho/Shinjuku) cho tin F&B/đời sống"),
-            ("日本 ラーメン 寿司 厨房 調理 映像", "Cận cảnh chế biến món ăn Nhật dùng làm B-roll ẩm thực"),
+            ("教育委員会 謝罪会見 いじめ 重大事態 ニュース 日本", "Cảnh Hội đồng Giáo dục/nhà trường Nhật cúi đầu họp báo xin lỗi về bê bối học đường"),
+            ("日本 高校生 学校 校門 ニュース 現場", "Cảnh cổng trường học Nhật Bản phong cách phóng sự điều tra thời sự"),
         ],
     },
     {
-        "triggers": ["học sinh", "sinh viên", "trường học", "giáo dục", "đại học", "thi cử", "du học", "bắt nạt", "学校", "教育", "大学", "受験", "いじめ", "学生"],
-        "theme": "Giáo dục, Học sinh & Đời sống học đường Nhật",
-        "direct_ja": "日本 学校 教育 学生 ニュース",
-        "direct_en": "Japan school students education news",
+        "triggers": ["chính trị", "thủ tướng", "thuế", "biểu tình", "bầu cử", "quốc hội", "bê bối", "政治", "増税", "デモ", "国会", "裏金", "怒り"],
+        "theme": "Tranh cãi Chính trị, Tăng thuế & Phẫn nộ dư luận Nhật",
+        "direct_ja": "増税 政治 怒り 国会 紛糾 ニュース 日本",
+        "shock_ja": "大荒れ 国会 ヤジ デモ 抗議 現場 日本",
+        "direct_en": "Japan politics tax outrage protest parliament news",
         "substitutes": [
-            ("日本 高校生 登校 通学路 制服 街並み", "B-roll học sinh Nhật mặc đồng phục đi học trên phố — thay thế chuẩn không khí học đường Nhật"),
-            ("日本 大学 キャンパス 図書館 授業 映像", "Cảnh khuôn viên đại học Nhật Bản cho tin sinh viên/du học sinh"),
+            ("国会 大荒れ 怒号 追及 ニュース 映像 日本", "Cảnh nghị trường Quốc hội Nhật tranh cãi nảy lửa/chất vấn căng thẳng — kịch tính hơn nhiều so với cảnh tòa nhà tĩnh"),
+            ("財務省 首相官邸前 抗議 デモ 増税 反対 現場", "Cảnh người dân Nhật biểu tình phản đối tăng thuế trước Bộ Tài chính / Phủ Thủ tướng"),
         ],
     },
     {
-        "triggers": ["y tế", "bệnh viện", "bác sĩ", "dịch bệnh", "cúm", "sức khỏe", "thuốc", "bảo hiểm", "病院", "医療", "感染症", "インフルエンザ", "健康"],
-        "theme": "Y tế, Bệnh viện & Sức khỏe cộng đồng Nhật",
-        "direct_ja": "日本 医療 病院 感染症 ニュース",
-        "direct_en": "Japan hospital healthcare medical news",
+        "triggers": ["công nghệ", "ai", "robot", "mạng xã hội", "sns", "viral", "lừa đảo mạng", "deepfake", "ロボット", "AI", "SNS", "炎上"],
+        "theme": "Làn sóng AI, Deepfake & Tranh cãi mạng xã hội Nhật",
+        "direct_ja": "AI 悪用 SNS 炎上 詐欺 実態 ニュース 日本",
+        "shock_ja": "衝撃 AI フェイク 詐欺 ロボット 現場 日本",
+        "direct_en": "Japan AI controversy deepfake social media outrage news",
         "substitutes": [
-            ("日本 病院 救急車 医療現場 ニュース 映像", "B-roll bệnh viện/xe cấp cứu Nhật Bản dùng cho tin y tế & dịch bệnh"),
-            ("日本 薬局 ドラッグストア 買い物 映像", "Cảnh hiệu thuốc Drugstore Nhật Bản cho tin thuốc men/sức khỏe tiêu dùng"),
-        ],
-    },
-    {
-        "triggers": ["chính trị", "thủ tướng", "bầu cử", "quốc hội", "thuế", "chính sách", "ngoại giao", "quốc phòng", "政治", "首相", "選挙", "国会", "増税", "防衛"],
-        "theme": "Chính trị, Chính sách & Quốc hội Nhật Bản",
-        "direct_ja": "日本 国会 政治 政策 ニュース",
-        "direct_en": "Japan parliament politics government policy news",
-        "substitutes": [
-            ("国会議事堂 東京 永田町 外観 ニュース 映像", "Cảnh Tòa nhà Quốc hội Nhật Bản (Nagatacho) — B-roll chuẩn đài truyền hình cho tin chính sách/thuế"),
-            ("首相官邸 記者会見 ニュース 日本", "Cảnh Phủ Thủ tướng Nhật / họp báo chính phủ làm nền cho đoạn trích phát biểu chính sách"),
-        ],
-    },
-    {
-        "triggers": ["anime", "manga", "game", "nintendo", "pokemon", "idol", "jpop", "phim", "văn hóa", "lễ hội", "アニメ", "漫画", "ゲーム", "文化", "祭り"],
-        "theme": "Văn hóa đại chúng, Anime & Giải trí Nhật",
-        "direct_ja": "日本 アニメ 漫画 エンタメ ニュース",
-        "direct_en": "Japan anime manga pop culture news",
-        "substitutes": [
-            ("秋葉原 池袋 アニメ 看板 街並み 4K", "B-roll phố Akihabara/Ikebukuro tràn ngập biển hiệu Anime/Manga"),
-            ("日本 神社 祭り 提灯 伝統文化 映像 4K", "Cảnh đền thờ/lễ hội truyền thống Nhật cho tin văn hóa"),
-        ],
-    },
-    {
-        "triggers": ["gấu", "động vật", "thú cưng", "mèo", "chó", "hươu", "nara", "môi trường", "rác", "クマ", "熊", "動物", "鹿", "環境", "ゴミ"],
-        "theme": "Động vật, Thiên nhiên & Môi trường Nhật Bản",
-        "direct_ja": "日本 クマ 出没 動物 ニュース 映像",
-        "direct_en": "Japan wildlife bear nature environment news",
-        "substitutes": [
-            ("日本 山間部 森林 集落 ドローン 映像", "Cảnh vùng núi/làng quê Nhật Bản làm B-roll cho tin gấu xuất hiện hoặc môi trường"),
-            ("日本 街 ゴミ分別 清掃 街並み", "Cảnh đường phố sạch sẽ / phân loại rác tại Nhật Bản"),
+            ("SNS 誹謗中傷 炎上 拡散 ニュース 解説 日本", "Phóng sự thật về làn sóng tẩy chay/bão mạng trên X & TikTok Nhật Bản"),
+            ("日本 ロボット 人手不足 現場 導入 ニュース", "Cảnh robot thật đang vận hành trong nhà hàng/nhà máy Nhật Bản (không dùng CGI viễn tưởng)"),
         ],
     },
 ]
@@ -268,7 +338,8 @@ VI_STOPWORDS = {
     "vào", "ra", "lên", "xuống", "qua", "theo", "sau", "trước", "giữa", "bị", "do",
     "nên", "thế", "nào", "sao", "gì", "ai", "đâu", "bao", "nhiêu", "muốn", "cần",
     "phải", "thể", "biết", "thấy", "đi", "lấy", "dùng", "đưa", "tất", "cả", "mới",
-    "đây", "vừa", "khiến", "rằng", "theo", "nhiều", "ngay", "hiện", "nay", "đang",
+    "đây", "vừa", "khiến", "rằng", "ngay", "hiện", "nay", "ngày", "càng", "nhưng",
+    "tuy", "nhiên", "đặc", "biệt", "khu", "vực", "thời", "gian", "gần", "nhiều",
 }
 
 EN_STOPWORDS = {
@@ -296,7 +367,6 @@ def split_into_scenes(content: str, split_scenes: bool = True, max_scenes: int =
     if not split_scenes or len(text) < 95:
         return [re.sub(r"\s+", " ", text)]
 
-    # Split news article into beats: paragraphs, bullet/numbered lines, or Japanese/Latin sentence groups
     raw_chunks = re.split(r"\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)]|đoạn\s*\d+|cảnh\s*\d+|scene\s*\d+))", text, flags=re.IGNORECASE)
     chunks = [
         re.sub(r"^\s*(?:[-*•]|\d+[.)]|(?:đoạn|cảnh|scene)\s*\d+[:.\-]?)\s*", "", c, flags=re.IGNORECASE).strip()
@@ -328,35 +398,42 @@ def split_into_scenes(content: str, split_scenes: bool = True, max_scenes: int =
     return chunks
 
 
-def _extract_jp_entities(scene_text: str) -> list[str]:
-    """Translate known Vietnamese/Romanized Japan entities (cities, brands, terms) into Japanese."""
+def _extract_jp_terms(scene_text: str) -> list[str]:
+    """Extract specific Japanese terms ordered by appearance in the text (so main headline subject comes first)."""
     low = scene_text.lower()
     asc = _strip_accents(low)
-    found: list[str] = []
-    seen: set[str] = set()
+    matches: list[tuple[int, int, str]] = []  # (pos, -key_len, jp_val)
 
-    # Check longest keys first so "núi phú sĩ" matches before "phú sĩ"
-    for key in sorted(JP_ENTITY_MAP.keys(), key=len, reverse=True):
-        val = JP_ENTITY_MAP[key]
+    for key in sorted(JP_TERM_MAP.keys(), key=len, reverse=True):
+        val = JP_TERM_MAP[key]
         k_asc = _strip_accents(key)
-        matched = False
-        if len(key) <= 3:
-            if re.search(rf"\b{re.escape(key)}\b", low):
-                matched = True
+        pos = -1
+        if len(key) <= 3 and key.isascii():
+            m = re.search(rf"\b{re.escape(key)}\b", low)
+            if m:
+                pos = m.start()
         else:
-            if key in low or k_asc in asc:
-                matched = True
-        if matched and val not in seen:
-            seen.add(val)
+            pos = low.find(key)
+            if pos == -1:
+                pos = asc.find(k_asc)
+        if pos != -1:
+            matches.append((pos, -len(key), val))
+
+    matches.sort(key=lambda x: (x[0], x[1]))
+    found: list[str] = []
+    seen_tokens: set[str] = set()
+    for _, _, val in matches:
+        first_tok = val.split()[0]
+        if first_tok not in seen_tokens:
+            seen_tokens.add(first_tok)
             found.append(val)
-        if len(found) >= 4:
+        if len(found) >= 6:
             break
     return found
 
 
-def _extract_core_keywords(scene_text: str, max_words: int = 6) -> str:
+def _extract_core_keywords(scene_text: str, max_words: int = 5) -> str:
     if _has_japanese(scene_text):
-        # Extract meaningful Japanese phrases / numbers / Latin acronyms
         parts = re.findall(r"[A-Za-z0-9]{2,}|[\u4e00-\u9faf\u30a0-\u30ff]{2,}", scene_text)
         uniq = list(dict.fromkeys(parts))[:max_words]
         if uniq:
@@ -379,6 +456,19 @@ def _extract_core_keywords(scene_text: str, max_words: int = 6) -> str:
     return " ".join(kept) if kept else scene_text[:60].strip()
 
 
+def _dedupe_words(text: str, max_words: int = 5) -> str:
+    seen: set[str] = set()
+    out: list[str] = []
+    for w in text.split():
+        wl = w.lower()
+        if wl not in seen:
+            seen.add(wl)
+            out.append(w)
+        if len(out) >= max_words:
+            break
+    return " ".join(out)
+
+
 def _heuristic_analyze_scene(
     scene_index: int,
     scene_text: str,
@@ -386,15 +476,17 @@ def _heuristic_analyze_scene(
     language_mode: LanguageMode,
     japan_only: bool = True,
     prefer_jp_news: bool = True,
+    raw_shock_mode: bool = True,
 ) -> ScenePlan:
     lower_text = scene_text.lower()
     ascii_text = _strip_accents(lower_text)
     is_jp_input = _has_japanese(scene_text)
 
-    jp_entities = _extract_jp_entities(scene_text)
+    jp_terms = _extract_jp_terms(scene_text)
+    specific_terms = [t for t in jp_terms if t != "日本"]
     core_kw = _extract_core_keywords(scene_text, max_words=5)
 
-    # Match Japan news & B-roll concepts
+    # Match Japan news & dramatic B-roll concepts
     matched_concepts: list[tuple[int, dict[str, Any]]] = []
     for concept in JP_CONCEPT_BANK:
         hits = 0
@@ -416,7 +508,7 @@ def _heuristic_analyze_scene(
     seen_q: set[str] = set()
 
     def add_q(target: list[QueryItem], q: str, mtype: str, reason: str, lang: str) -> None:
-        qn = re.sub(r"\s+", " ", q).strip()
+        qn = _dedupe_words(re.sub(r"\s+", " ", q).strip(), max_words=6)
         if len(qn) < 2 or qn.lower() in seen_q:
             return
         seen_q.add(qn.lower())
@@ -431,104 +523,112 @@ def _heuristic_analyze_scene(
             )
         )
 
-    news_suffix = "ニュース" if prefer_jp_news else "映像"
-    non_generic_entities = [e for e in jp_entities if e != "日本"]
-
-    # 1. DIRECT QUERIES (Japan-grounded!)
+    # 1. HYPER-SPECIFIC DIRECT QUERIES (anchored to exact translated terms from THIS beat!)
     if is_jp_input:
+        suffix = "衝撃 現場 ニュース" if raw_shock_mode else ("ニュース" if prefer_jp_news else "映像")
         add_q(
             direct_queries,
-            f"{core_kw} {news_suffix}",
+            f"{core_kw} {suffix}",
             "direct",
-            "Tìm thẳng bản tin / clip gốc tiếng Nhật khớp nội dung bạn viết",
+            "Tìm trực tiếp clip hiện trường & bản tin tiếng Nhật khớp sát nguyên văn đoạn tin",
+            "ja",
+        )
+
+    if specific_terms:
+        # Build a laser-specific Japanese query directly from the exact nouns/actions in the paragraph!
+        exact_core = _dedupe_words(" ".join(specific_terms[:4]), max_words=4)
+        mod = "衝撃 現場 ニュース" if raw_shock_mode else ("ニュース 映像" if prefer_jp_news else "実態")
+        add_q(
+            direct_queries,
+            f"{exact_core} {mod}",
+            "direct",
+            f"Bám sát chính xác chi tiết đoạn tin ({exact_core}) — ưu tiên cảnh hiện trường & bản tin sốc",
             "ja",
         )
 
     if matched_concepts:
         top_c = matched_concepts[0][1]
-        ent_prefix = " ".join(non_generic_entities[:2])
-        ja_direct = f"{ent_prefix} {top_c['direct_ja']}".strip() if ent_prefix else top_c["direct_ja"]
+        ent_prefix = " ".join(t.split()[0] for t in specific_terms[:2])
+        if raw_shock_mode and top_c.get("shock_ja"):
+            q_shock = f"{ent_prefix} {top_c['shock_ja']}".strip() if ent_prefix else top_c["shock_ja"]
+            add_q(
+                direct_queries,
+                q_shock,
+                "direct",
+                f"Clip hiện trường thực tế / khoảnh khắc gây sốc sát chủ đề ({top_c['theme']})",
+                "ja",
+            )
+        q_news = f"{ent_prefix} {top_c['direct_ja']}".strip() if ent_prefix else top_c["direct_ja"]
         add_q(
             direct_queries,
-            ja_direct,
+            q_news,
             "direct",
-            f"Bản tin thời sự tiếng Nhật sát chủ đề ({top_c['theme']})" + (f" tại {ent_prefix}" if ent_prefix else ""),
+            f"Bản tin thời sự đài Nhật phân tích thực trạng ({top_c['theme']})",
             "ja",
         )
-        if language_mode in ("ja_en", "both", "en"):
+        if language_mode in ("ja_en", "both", "en") and len(direct_queries) < 3:
             add_q(
                 direct_queries,
                 top_c["direct_en"],
                 "direct",
-                f"Clip thời sự/phóng sự tiếng Anh về Nhật Bản ({top_c['theme']})",
+                f"Phóng sự quốc tế về sự việc tại Nhật ({top_c['theme']})",
                 "en",
             )
-    elif non_generic_entities:
-        ent_str = " ".join(non_generic_entities[:3])
+    elif not direct_queries:
         add_q(
             direct_queries,
-            f"{ent_str} 日本 {news_suffix}",
+            f"日本 {core_kw} 衝撃 ニュース" if (japan_only and raw_shock_mode) else f"日本 {core_kw} ニュース",
             "direct",
-            f"Tìm tin tức & clip gốc tiếng Nhật xoay quanh: {ent_str}",
-            "ja",
-        )
-    else:
-        add_q(
-            direct_queries,
-            f"日本 {core_kw} ニュース" if japan_only else core_kw,
-            "direct",
-            "Tìm clip tin tức liên quan trực tiếp đến đoạn tin của bạn",
+            "Tìm clip thời sự & hiện trường liên quan trực tiếp đến đoạn tin",
             "ja" if japan_only else "vi",
         )
 
-    if language_mode in ("ja_vi", "both", "vi") and not is_jp_input:
+    if language_mode in ("ja_vi", "both", "vi") and not is_jp_input and len(direct_queries) < 3:
         vi_q = core_kw if ("nhật" in core_kw.lower() or not japan_only) else f"{core_kw} Nhật Bản"
         add_q(
             direct_queries,
             vi_q,
             "direct",
-            "Tìm video phân tích/tin tức tiếng Việt về chủ đề Nhật Bản này để tham khảo thêm góc quay",
+            "Tìm video tin tức tiếng Việt về vụ việc này để đối chiếu góc quay",
             "vi",
         )
 
-    # 2. SUBSTITUTE / EQUIVALENT JAPAN B-ROLL QUERIES
+    # 2. RAW / REAL / DRAMATIC SUBSTITUTE B-ROLL QUERIES (NO boring tourist vlogs!)
     if include_substitutes:
         for _, concept in matched_concepts[:2]:
             for sub_q, sub_reason in concept["substitutes"][:2]:
                 add_q(substitute_queries, sub_q, "substitute", sub_reason, "ja")
 
-        # If specific city/location detected, add authentic Japanese city B-roll substitute
-        if non_generic_entities and len(substitute_queries) < 3:
-            city = non_generic_entities[0]
+        if specific_terms and len(substitute_queries) < 3:
+            anchor = _dedupe_words(" ".join(specific_terms[:2]), max_words=2)
             add_q(
                 substitute_queries,
-                f"{city} 街並み 4K 映像 日本",
+                f"{anchor} 現場 騒然 ニュース 日本",
                 "substitute",
-                f"Cảnh đường phố & bối cảnh thực tế tại {city} (Nhật Bản) dùng làm B-roll mở cảnh hoặc che cắt",
+                f"Cảnh hiện trường thực tế / đám đông xôn xao xoay quanh {anchor} tại Nhật (thay thế sát bối cảnh, không dùng vlog du lịch)",
                 "ja",
             )
 
-        # Fallback authentic Japan B-roll so every news beat gets pure-Japan visual substitutes
         if len(substitute_queries) < 2:
             add_q(
                 substitute_queries,
-                "東京 渋谷 街並み 人混み 4K 映像",
+                "日本 街の声 怒り 困惑 インタビュー ニュース",
                 "substitute",
-                "B-roll đường phố Tokyo / dòng người Nhật Bản — cảnh nền an toàn cho mọi bản tin xã hội Nhật",
+                "Clip phỏng vấn người dân Nhật phản ứng bức xúc/lo lắng ngoài đường phố — cắt xen cực thật cho bản tin",
                 "ja",
             )
             add_q(
                 substitute_queries,
-                "日本 街の声 ニュース 街頭 映像",
+                "東京 現場 緊急 ニュース 映像",
                 "substitute",
-                "Cảnh đời sống đường phố Nhật phong cách bản tin thời sự truyền hình",
+                "B-roll không khí tin nóng/hiện trường tại Nhật thay thế cho đoạn dẫn chuyện căng thẳng",
                 "ja",
             )
 
     visual_theme = (
         matched_concepts[0][1]["theme"]
         if matched_concepts
-        else (f"Tin Nhật Bản: {' · '.join(non_generic_entities[:2])}" if non_generic_entities else f"Đoạn tin Nhật Bản {scene_index + 1}")
+        else (f"Tin Nhật: {' · '.join(t.split()[0] for t in specific_terms[:3])}" if specific_terms else f"Đoạn tin Nhật {scene_index + 1}")
     )
 
     return ScenePlan(
@@ -546,54 +646,53 @@ def _build_ai_prompt(
     language_mode: LanguageMode,
     japan_only: bool,
     prefer_jp_news: bool,
+    raw_shock_mode: bool,
 ) -> str:
     lang_instr = {
-        "ja": "Output ALL search queries in natural Japanese (日本語) as used on Japanese YouTube news channels (ANN, TBS NEWS DIG, FNN, NTV, NHK), Japanese TikTok, and Japanese X.",
-        "ja_en": "Output primary queries in natural Japanese (日本語) for authentic Japanese news/footage, plus at most 1 concise English query explicitly anchored to 'Japan' when helpful.",
-        "ja_vi": "Output primary queries in natural Japanese (日本語) for authentic Japanese footage, plus 1 concise Vietnamese query about Japan.",
-        "both": "Mix natural Japanese (日本語) and English queries anchored to Japan.",
-        "vi": "Prefer Vietnamese queries about Japan plus Japanese keywords when needed.",
+        "ja": "Output ALL search queries in sharp, authentic Japanese (日本語) as used on Japanese breaking-news TV, X eyewitness clips, and viral Japanese TikTok.",
+        "ja_en": "Output primary queries in sharp Japanese (日本語) for raw Japanese footage, plus at most 1 concise English query anchored to 'Japan' if truly useful.",
+        "ja_vi": "Output primary queries in sharp Japanese (日本語), plus at most 1 concise Vietnamese query about Japan.",
+        "both": "Prioritize natural Japanese (日本語) queries anchored to the exact incident.",
+        "vi": "Prefer Vietnamese queries about Japan plus Japanese keywords.",
         "en": "Output concise English queries explicitly anchored to Japan.",
     }[language_mode]
 
+    shock_instr = (
+        "CRITICAL EDITORIAL STYLE — SHOCKING, RAW, REAL & LASER-FOCUSED:\n"
+        "- The creator wants RAW, REAL, DRAMATIC, EYEWITNESS, ON-THE-GROUND footage (CCTV 防犯カメラ, dashcam ドラレコ, caught-on-camera 瞬間/激撮, public outrage 怒り/悲鳴/炎上, real chaos 大混乱/現場, shocking reality 実態/衝撃, press apology 謝罪会見, real street interviews 街の声).\n"
+        "- NEVER generate boring 4K tourist walking tours, scenic drone shots, relaxing cityscapes, or generic stock aesthetics!\n"
+        "- Stay LASER-CLOSE to the EXACT specific nouns, locations, prices, victims, perpetrators, and conflict in each paragraph."
+        if raw_shock_mode
+        else "Keep queries faithful to authentic Japanese TV news broadcasts and real-world Japanese locations."
+    )
+
     jp_strict = (
-        "CRITICAL DOMAIN CONSTRAINT: The creator produces PURE JAPAN CONTENT (tin tức thuần Nhật Bản). "
-        "Every single direct AND substitute query MUST produce visuals filmed in JAPAN (Japanese streets, Japanese news broadcasts, Japanese people, yen, konbini, trains, Tokyo/Osaka/Kyoto, etc.). "
-        "NEVER suggest Western/American generic stock footage."
+        "PURE JAPAN CONSTRAINT: Every direct and substitute query MUST return footage filmed in JAPAN (日本語 news/TikTok/X). Never Western footage."
         if japan_only
         else ""
     )
 
-    news_focus = (
-        "Prioritize Japanese TV news clip keywords (e.g., ニュース, 映像, 記者会見, 街の声, 解説) for direct queries so YouTube returns real Japanese news footage."
-        if prefer_jp_news
-        else ""
-    )
-
     sub_instr = (
-        "For EACH news beat/scene, generate 2-3 'substitute_queries' in Japanese (日本語): authentic Japanese B-roll, "
-        "location establishing shots, atmospheric street/office/supermarket/station scenes in Japan, or parallel Japanese real-world footage "
-        "that an editor can cut in seamlessly when exact event footage is unavailable. "
-        "Each substitute MUST have a concise Vietnamese 'reason' explaining HOW it substitutes for that news beat."
+        "For EACH beat, generate 2-3 'substitute_queries' in Japanese (日本語): raw real-world Japanese parallel incidents, "
+        "eyewitness street reactions (街の声 怒り), real CCTV/dashcam/scene footage, or tense Japanese news cutaways that fit the exact conflict/emotion of the beat. "
+        "Provide a punchy Vietnamese 'reason' explaining why it makes the edit feel more real & dramatic."
         if include_substitutes
-        else "Return an empty array [] for substitute_queries."
+        else "Return [] for substitute_queries."
     )
 
     scenes_payload = [{"scene_index": i, "scene_text": s} for i, s in enumerate(scenes)]
-    return f"""You are a senior Japanese news video editor and multi-platform footage researcher (YouTube, TikTok, X).
-The user wrote a news article/script (in Vietnamese or Japanese) for a PURE JAPAN content channel.
-Analyze each news beat/paragraph and create sharp search queries to find the most suitable footage and equivalent B-roll.
+    return f"""You are a viral Japanese news documentary producer & footage researcher (YouTube, TikTok, X).
+Analyze each news paragraph and generate high-impact Japanese search queries that pull REAL, RAW, DRAMATIC, TOPIC-EXACT clips.
 
 Rules:
+- {shock_instr}
 - {jp_strict}
-- {news_focus}
 - {lang_instr}
-- Queries MUST be short (3-6 keywords), concrete, visual, and realistic for YouTube/TikTok/X search (no quotes, no boolean operators).
-- Translate Vietnamese concepts, places, brands, and events accurately into Japanese news terminology (e.g., đồng Yên yếu -> 円安, quá tải du lịch -> オーバーツーリズム, tăng giá -> 物価高 値上げ, thiếu nhân lực -> 人手不足, nhà bỏ hoang -> 空き家).
-- For EACH beat, generate 2 'direct_queries' (finding exact Japanese news/event footage) with a short Vietnamese 'reason'.
+- Queries MUST be concise (3-5 Japanese keywords), concrete, and directly mirror the exact subject/conflict of each beat (no quotes, no boolean operators).
+- For EACH beat, generate 2-3 'direct_queries' with a Vietnamese 'reason'.
 - {sub_instr}
-- Write 'visual_theme' in concise Vietnamese (4-9 words).
-- Return ONLY valid JSON matching this exact schema:
+- Write 'visual_theme' in punchy Vietnamese (4-9 words).
+- Return ONLY valid JSON matching:
 {{
   "scenes": [
     {{
@@ -674,6 +773,7 @@ async def analyze_content(
     language_mode: LanguageMode = "ja_en",
     japan_only: bool = True,
     prefer_jp_news: bool = True,
+    raw_shock_mode: bool = True,
 ) -> tuple[list[ScenePlan], str, list[str]]:
     """Return (scene_plans, mode_label, warnings)."""
     scenes_text = split_into_scenes(content, split_scenes=split_scenes, max_scenes=5)
@@ -692,14 +792,16 @@ async def analyze_content(
     )
 
     if use_ai:
-        prompt = _build_ai_prompt(scenes_text, include_substitutes, language_mode, japan_only, prefer_jp_news)
+        prompt = _build_ai_prompt(
+            scenes_text, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
+        )
         try:
             if settings.ai_provider == "gemini":
                 parsed = await _call_gemini(prompt, settings)
-                mode_label = f"AI Japan News ({settings.gemini_model or 'gemini-2.5-flash'})"
+                mode_label = f"AI Japan Raw/News ({settings.gemini_model or 'gemini-2.5-flash'})"
             else:
                 parsed = await _call_openai_compat(prompt, settings)
-                mode_label = f"AI Japan News ({settings.openai_model or 'openai-compat'})"
+                mode_label = f"AI Japan Raw/News ({settings.openai_model or 'openai-compat'})"
 
             ai_scenes = parsed.get("scenes", [])
             plans: list[ScenePlan] = []
@@ -710,7 +812,7 @@ async def analyze_content(
                 if not matched:
                     plans.append(
                         _heuristic_analyze_scene(
-                            idx, stext, include_substitutes, language_mode, japan_only, prefer_jp_news
+                            idx, stext, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
                         )
                     )
                     continue
@@ -719,7 +821,7 @@ async def analyze_content(
                     QueryItem(
                         query=str(q.get("query", "")).strip(),
                         match_type="direct",
-                        reason=str(q.get("reason", "Clip tin tức Nhật khớp trực tiếp đoạn tin")),
+                        reason=str(q.get("reason", "Clip hiện trường & tin tức Nhật khớp sát đoạn tin")),
                         language=str(q.get("language", "ja")),
                         scene_index=idx,
                         scene_text=stext,
@@ -733,7 +835,7 @@ async def analyze_content(
                         QueryItem(
                             query=str(q.get("query", "")).strip(),
                             match_type="substitute",
-                            reason=str(q.get("reason", "Source B-roll thuần Nhật thay thế tương đương")),
+                            reason=str(q.get("reason", "Cảnh thật / phản ứng thực tế tại Nhật thay thế tương đương")),
                             language=str(q.get("language", "ja")),
                             scene_index=idx,
                             scene_text=stext,
@@ -757,10 +859,13 @@ async def analyze_content(
             if plans:
                 return plans, mode_label, warnings
         except Exception as exc:
-            warnings.append(f"AI analyzer fallback sang Free Japan Smart ({type(exc).__name__}: {str(exc)[:110]})")
+            warnings.append(f"AI analyzer fallback sang Free Japan Raw/News ({type(exc).__name__}: {str(exc)[:100]})")
 
     plans = [
-        _heuristic_analyze_scene(i, s, include_substitutes, language_mode, japan_only, prefer_jp_news)
+        _heuristic_analyze_scene(
+            i, s, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
+        )
         for i, s in enumerate(scenes_text)
     ]
-    return plans, "Free Japan News Smart (Zero-Key)", warnings
+    label = "Free Japan Raw/Shock News (Zero-Key)" if raw_shock_mode else "Free Japan News (Zero-Key)"
+    return plans, label, warnings

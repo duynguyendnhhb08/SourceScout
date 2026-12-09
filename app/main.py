@@ -152,6 +152,7 @@ async def analyze_api(req: SearchRequest) -> dict[str, Any]:
         language_mode=req.language_mode,
         japan_only=req.japan_only,
         prefer_jp_news=req.prefer_jp_news,
+        raw_shock_mode=req.raw_shock_mode,
     )
     return {
         "mode_used": mode_used,
@@ -193,6 +194,7 @@ async def search_api(req: SearchRequest) -> SearchResponse:
             language_mode=req.language_mode,
             japan_only=req.japan_only,
             prefer_jp_news=req.prefer_jp_news,
+            raw_shock_mode=req.raw_shock_mode,
         )
         warnings.extend(an_warnings)
 
@@ -233,6 +235,7 @@ async def search_api(req: SearchRequest) -> SearchResponse:
         raw_items,
         japan_only=req.japan_only,
         prefer_jp_news=req.prefer_jp_news,
+        raw_shock_mode=req.raw_shock_mode,
     )
     elapsed = round(time.perf_counter() - t0, 2)
 
@@ -249,6 +252,7 @@ async def search_api(req: SearchRequest) -> SearchResponse:
             "substitute": sum(1 for x in ranked if x.match_type == "substitute"),
         },
         "jp_news_channels": sum(1 for x in ranked if x.is_japan_news_channel),
+        "raw_shock_count": sum(1 for x in ranked if x.is_raw_shock),
         "queries_executed": len(active_queries),
     }
 

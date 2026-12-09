@@ -23,6 +23,7 @@ const state = {
   filterMatch: 'all',
   filterPlatform: 'all',
   filterJpNewsOnly: false,
+  filterShockOnly: false,
   filterScene: 'all',
   sortBy: 'score',
   shortlist: loadShortlist(),
@@ -205,6 +206,7 @@ async function runSearch(useCustomQueries = false) {
     split_scenes: document.getElementById('optSplitScenes').checked,
     japan_only: document.getElementById('optJapanOnly').checked,
     prefer_jp_news: document.getElementById('optPreferJpNews').checked,
+    raw_shock_mode: document.getElementById('optRawShock').checked,
     depth: document.getElementById('optDepth').value,
     language_mode: document.getElementById('optLang').value,
   };
@@ -244,6 +246,7 @@ function applySearchResponse(data) {
   state.filterMatch = 'all';
   state.filterPlatform = 'all';
   state.filterJpNewsOnly = false;
+  state.filterShockOnly = false;
   state.filterScene = 'all';
 
   document.getElementById('welcomeState').classList.add('hidden');
@@ -272,6 +275,7 @@ function applySearchResponse(data) {
   document.getElementById('cntTt').textContent = String(st.by_platform?.tiktok || 0);
   document.getElementById('cntX').textContent = String(st.by_platform?.x || 0);
   document.getElementById('cntJpNews').textContent = String(st.jp_news_channels || 0);
+  document.getElementById('cntShock').textContent = String(st.raw_shock_count || 0);
 
   // Scene filter dropdown
   const selScene = document.getElementById('filterScene');
@@ -287,6 +291,7 @@ function applySearchResponse(data) {
   document.querySelectorAll('#matchFilterTabs .tab-btn').forEach((b) => b.classList.toggle('active', b.dataset.match === 'all'));
   document.querySelectorAll('#platformFilterPills .pf-pill').forEach((b) => b.classList.toggle('active', b.dataset.plat === 'all'));
   document.getElementById('btnFilterJpNews')?.classList.remove('active');
+  document.getElementById('btnFilterShock')?.classList.remove('active');
 
   renderScenePlan();
   renderResults();
@@ -353,6 +358,9 @@ function getFilteredResults() {
   if (state.filterJpNewsOnly) {
     items = items.filter((x) => x.is_japan_news_channel);
   }
+  if (state.filterShockOnly) {
+    items = items.filter((x) => x.is_raw_shock);
+  }
   if (state.filterScene !== 'all') {
     items = items.filter((x) => String(x.scene_index) === String(state.filterScene));
   }
@@ -397,7 +405,8 @@ function renderResults() {
 
     const metaParts = [];
     if (multiScene) metaParts.push(`Đoạn ${item.scene_index + 1}`);
-    if (item.is_japan_news_channel) metaParts.push('📺 Đài thời sự Nhật');
+    if (item.is_raw_shock) metaParts.push('🔥 Sốc/Hiện trường');
+    if (item.is_japan_news_channel) metaParts.push('📺 Đài Nhật');
     if (item.author) metaParts.push(item.author);
     if (item.views_text) metaParts.push(`${item.views_text} views`);
     if (item.is_short) metaParts.push('Short/Dọc');
@@ -664,6 +673,12 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btn.dataset.jpnews === 'toggle') {
       state.filterJpNewsOnly = !state.filterJpNewsOnly;
       btn.classList.toggle('active', state.filterJpNewsOnly);
+      renderResults();
+      return;
+    }
+    if (btn.dataset.shock === 'toggle') {
+      state.filterShockOnly = !state.filterShockOnly;
+      btn.classList.toggle('active', state.filterShockOnly);
       renderResults();
       return;
     }

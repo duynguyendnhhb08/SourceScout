@@ -50,6 +50,7 @@ class SourceItem(BaseModel):
     embed_url: Optional[str] = None
     source_engine: str = ""
     is_japan_news_channel: bool = False
+    is_raw_shock: bool = False
 
 
 class SearchRequest(BaseModel):
@@ -59,6 +60,7 @@ class SearchRequest(BaseModel):
     split_scenes: bool = True
     japan_only: bool = True
     prefer_jp_news: bool = True
+    raw_shock_mode: bool = True
     depth: DepthType = "standard"
     language_mode: LanguageMode = "ja_en"
     custom_queries: Optional[list[QueryItem]] = None

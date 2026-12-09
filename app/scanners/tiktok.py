@@ -130,9 +130,11 @@ async def scan_tiktok(
                     )
                 )
 
-            # Prefer actual /video/ clips over /photo/ or /discover/
-            items.sort(key=lambda x: 0 if "/video/" in x.url else (1 if "/photo/" in x.url else 2))
-            return items[:per_query]
+            # Prefer actual /video/ clips; drop generic /discover/ hub pages when real posts exist
+            real_posts = [x for x in items if "/video/" in x.url or "/photo/" in x.url]
+            chosen_items = real_posts if real_posts else items
+            chosen_items.sort(key=lambda x: 0 if "/video/" in x.url else 1)
+            return chosen_items[:per_query]
 
     batches = await asyncio.gather(*(run_one(q) for q in queries), return_exceptions=True)
     for b in batches:

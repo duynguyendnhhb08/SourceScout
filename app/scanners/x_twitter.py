@@ -15,6 +15,17 @@ from .web_search import DEFAULT_HEADERS, web_search
 
 _RT_SEM = asyncio.Semaphore(3)
 
+X_SPAM_SIGNALS = (
+    "#pr", "pr:", "amazon.co.jp", "amzn.to", "楽天room", "アフィリエイト",
+    "副業", "稼ぐ", "フォロバ", "相互フォロー", "クーポン", "プレゼント企画",
+    "無料配布", "line登録", "公式line", "投資案件", "仮想通貨無料",
+)
+
+
+def _is_spam_tweet(text: str) -> bool:
+    low = (text or "").lower()
+    return any(s in low for s in X_SPAM_SIGNALS)
+
 
 def _make_id(url: str) -> str:
     return f"x_{hashlib.md5(url.encode('utf-8')).hexdigest()[:10]}"
@@ -48,8 +59,8 @@ def _clean_realtime_text(raw: str) -> str:
 
 
 def _compact_x_query(query: str) -> str:
-    # Remove YouTube-only modifiers that narrow X/Twitter realtime search too much
-    noise = {"4k", "b-roll", "broll", "footage", "news", "映像", "ニュース", "街並み"}
+    # Strip YouTube-only words while preserving sharp Japanese incident/shock terms
+    noise = {"4k", "b-roll", "broll", "footage", "映像", "街並み"}
     parts = [w for w in query.split() if w.lower() not in noise]
     chosen = parts[:3] if parts else query.split()[:3]
     return " ".join(chosen)
@@ -81,13 +92,17 @@ async def _scan_yahoo_realtime_x(q: QueryItem, per_query: int) -> list[SourceIte
     if not entries:
         return []
 
-    # Score & rank entries so video/image posts and higher-engagement posts come first
-    def entry_priority(e: dict[str, Any]) -> tuple[int, int, int]:
+    # Score & rank entries: video > photo > high-engagement > shocking eyewitness keywords
+    shock_kw = ("衝撃", "瞬間", "現場", "迷惑", "炎上", "怒り", "悲鳴", "ヤバい", "逮捕", "ドラレコ", "防犯カメラ", "大混乱", "高騰")
+
+    def entry_priority(e: dict[str, Any]) -> tuple[int, int, int, int]:
+        body = str(e.get("displayTextBody") or "")
         media = e.get("media") or []
         has_video = any(str(m.get("type", "")).lower() in ("video", "animated_gif", "movie") for m in media if isinstance(m, dict))
         has_media = len(media) > 0
         eng = int(e.get("likesCount") or 0) + int(e.get("rtCount") or 0) * 2
-        return (2 if has_video else (1 if has_media else 0), eng, len(str(e.get("displayTextBody") or "")))
+        shock_hits = sum(1 for k in shock_kw if k in body)
+        return (2 if has_video else (1 if has_media else 0), min(eng, 50000), shock_hits, len(body))
 
     ranked_entries = sorted(entries, key=entry_priority, reverse=True)
 
@@ -100,11 +115,11 @@ async def _scan_yahoo_realtime_x(q: QueryItem, per_query: int) -> list[SourceIte
         clean_url, handle, _ = norm
         if clean_url in seen:
             continue
-        seen.add(clean_url)
 
         body = _clean_realtime_text(str(e.get("displayTextBody") or e.get("displayText") or ""))
-        if not body:
+        if not body or len(body) < 12 or _is_spam_tweet(body):
             continue
+        seen.add(clean_url)
 
         name = str(e.get("name") or "").strip()
         author = f"{name} ({handle})" if (name and handle) else (name or handle)

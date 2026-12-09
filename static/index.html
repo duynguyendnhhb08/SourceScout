@@ -110,15 +110,19 @@
         </div>
 
         <div class="control-group">
+          <label class="switch-inline" title="Ưu tiên clip hiện trường thật, camera CCTV/dashcam, khoảnh khắc gây sốc, phản ứng phẫn nộ; loại bỏ vlog đi bộ 4K nhạt">
+            <input type="checkbox" id="optRawShock" checked />
+            <span>🔥 Sốc / Hiện trường thật</span>
+          </label>
           <label class="switch-inline" title="Ép toàn bộ source trực tiếp và B-roll thay thế đều thuộc bối cảnh Nhật Bản">
             <input type="checkbox" id="optJapanOnly" checked />
             <span>🇯🇵 Thuần Nhật Bản</span>
           </label>
           <label class="switch-inline" title="Ưu tiên các kênh truyền hình tin tức Nhật như ANN, TBS NEWS DIG, FNN, NTV, NHK">
             <input type="checkbox" id="optPreferJpNews" checked />
-            <span>📺 Ưu tiên đài thời sự Nhật</span>
+            <span>📺 Ưu tiên đài Nhật</span>
           </label>
-          <label class="switch-inline" title="Tự sinh thêm cảnh B-roll thuần Nhật thay thế tương đương">
+          <label class="switch-inline" title="Tự sinh thêm cảnh thật / phản ứng thực tế tại Nhật thay thế tương đương">
             <input type="checkbox" id="optSubstitutes" checked />
             <span>Kèm B-roll thay thế</span>
           </label>
@@ -191,6 +195,7 @@
             <button class="pf-pill" data-plat="tiktok">TikTok <span id="cntTt">0</span></button>
             <button class="pf-pill" data-plat="x">X <span id="cntX">0</span></button>
             <button class="pf-pill" id="btnFilterJpNews" data-jpnews="toggle">📺 Đài Nhật <span id="cntJpNews">0</span></button>
+            <button class="pf-pill" id="btnFilterShock" data-shock="toggle">🔥 Sốc/Thật <span id="cntShock">0</span></button>
           </div>
 
           <select id="filterScene" class="select-compact hidden">
