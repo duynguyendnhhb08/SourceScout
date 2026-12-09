@@ -8,6 +8,7 @@ import threading
 import time
 import webbrowser
 
+import httpx
 import uvicorn
 
 from app.main import app
@@ -24,6 +25,25 @@ def _configure_console_utf8() -> None:
                 stream.reconfigure(encoding="utf-8", errors="replace")
             except Exception:
                 pass
+
+
+def _get_cli_port() -> int:
+    for idx, arg in enumerate(sys.argv):
+        if arg == "--port" and idx + 1 < len(sys.argv) and sys.argv[idx + 1].isdigit():
+            return int(sys.argv[idx + 1])
+    env_p = os.environ.get("SOURCESCOUT_PORT", "")
+    return int(env_p) if env_p.isdigit() else 0
+
+
+def _is_sourcescout_running(port: int) -> bool:
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/api/health", timeout=0.9)
+        if r.status_code == 200:
+            data = r.json()
+            return data.get("status") == "ok" and "github_repo" in data
+    except Exception:
+        pass
+    return False
 
 
 def _find_free_port(start: int = 8765, end: int = 8799) -> int:
@@ -68,6 +88,7 @@ async def _run_startup_auto_update() -> bool:
         latest_version=latest,
         sha256_url=info.get("sha256_url"),
         exit_delay_sec=0.4,
+        reopen_browser=True,
     )
     print(f"[Auto-Update] {res.get('message', '')}", flush=True)
     if res.get("ok"):
@@ -84,6 +105,16 @@ def main() -> None:
     print(f"  Data: {get_data_dir()}", flush=True)
     print("=" * 58, flush=True)
 
+    requested_port = _get_cli_port()
+
+    # Single-instance check: if SourceScout is already running on 8765, just open it instead of spawning 8766!
+    if requested_port == 0 and "--updated" not in sys.argv and _is_sourcescout_running(8765):
+        url = "http://127.0.0.1:8765"
+        print(f"\n  SourceScout đang chạy sẵn tại: {url} -> Đang mở trình duyệt...", flush=True)
+        if "--no-browser" not in sys.argv:
+            webbrowser.open(url)
+        return
+
     # Check & auto-update before starting server (only in frozen .exe mode)
     try:
         updating = asyncio.run(_run_startup_auto_update())
@@ -92,7 +123,8 @@ def main() -> None:
     except Exception as exc:
         print(f"[Auto-Update] Bỏ qua kiểm tra khi khởi động ({type(exc).__name__})", flush=True)
 
-    port = int(os.environ.get("SOURCESCOUT_PORT", "0")) or _find_free_port(8765, 8799)
+    port = requested_port or _find_free_port(8765, 8799)
+    os.environ["SOURCESCOUT_ACTIVE_PORT"] = str(port)
     url = f"http://127.0.0.1:{port}"
     print(f"\n  Server đang chạy tại: {url}", flush=True)
     print("  (Giữ cửa sổ này mở khi đang dùng app — đóng cửa sổ để thoát)\n", flush=True)

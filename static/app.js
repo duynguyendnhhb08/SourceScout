@@ -22,6 +22,7 @@ const state = {
   sortBy: 'score',
   shortlist: loadShortlist(),
   previewItem: null,
+  updateInfo: null,
 };
 
 function loadShortlist() {
@@ -84,10 +85,17 @@ async function refreshHealth() {
 
 async function checkForUpdateUI(manual = false) {
   const statusEl = document.getElementById('manualUpdateStatus');
-  if (manual && statusEl) statusEl.textContent = 'Đang kiểm tra GitHub Releases...';
+  const topBtn = document.getElementById('btnTopUpdate');
+  const topBtnTxt = document.getElementById('btnTopUpdateText');
+
+  if (manual) {
+    if (statusEl) statusEl.textContent = 'Đang kiểm tra GitHub Releases...';
+    if (topBtnTxt) topBtnTxt.textContent = 'Đang kiểm tra...';
+  }
   try {
     const r = await fetch('/api/update/check');
     const info = await r.json();
+    state.updateInfo = info;
     if (info.update_available) {
       const banner = document.getElementById('updateBanner');
       document.getElementById('updateBannerTitle').textContent =
@@ -98,12 +106,41 @@ async function checkForUpdateUI(manual = false) {
       const applyBtn = document.getElementById('btnApplyUpdate');
       applyBtn.classList.toggle('hidden', !info.download_url);
       banner.classList.remove('hidden');
-      if (manual && statusEl) statusEl.textContent = `Có bản mới v${info.latest_version}!`;
-    } else if (manual && statusEl) {
-      statusEl.textContent = info.error ? info.error : `Bạn đang dùng bản mới nhất (v${info.current_version}).`;
+
+      if (topBtn && topBtnTxt) {
+        topBtn.classList.add('has-update');
+        topBtnTxt.textContent = `⬇ Cập nhật v${info.latest_version}`;
+      }
+      if (manual) {
+        if (statusEl) statusEl.textContent = `Có bản mới v${info.latest_version}!`;
+        showToast(`Đã tìm thấy bản mới v${info.latest_version} — bấm lại để tải & cập nhật ngay!`);
+      }
+    } else {
+      if (topBtn && topBtnTxt) {
+        topBtn.classList.remove('has-update');
+        topBtnTxt.textContent = `Cập nhật (v${info.current_version})`;
+      }
+      if (manual) {
+        const msg = info.error ? info.error : `Bạn đang dùng bản mới nhất (v${info.current_version}).`;
+        if (statusEl) statusEl.textContent = msg;
+        showToast(`✓ ${msg}`);
+      }
     }
   } catch {
-    if (manual && statusEl) statusEl.textContent = 'Không thể kết nối GitHub để kiểm tra.';
+    if (topBtnTxt) topBtnTxt.textContent = 'Cập nhật';
+    if (manual) {
+      if (statusEl) statusEl.textContent = 'Không thể kết nối GitHub để kiểm tra.';
+      showToast('Không thể kết nối GitHub để kiểm tra cập nhật.');
+    }
+  }
+}
+
+async function handleTopUpdateClick() {
+  if (state.updateInfo && state.updateInfo.update_available && state.updateInfo.download_url) {
+    document.getElementById('updateBanner').classList.remove('hidden');
+    await applyUpdateNow();
+  } else {
+    await checkForUpdateUI(true);
   }
 }
 
@@ -673,6 +710,7 @@ document.addEventListener('DOMContentLoaded', () => {
   refreshHealth();
   checkForUpdateUI(false);
 
+  document.getElementById('btnTopUpdate').addEventListener('click', handleTopUpdateClick);
   document.getElementById('btnApplyUpdate').addEventListener('click', applyUpdateNow);
   document.getElementById('btnCheckUpdateManual').addEventListener('click', () => checkForUpdateUI(true));
 

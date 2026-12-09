@@ -103,6 +103,14 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 .btn-secondary:hover { background: var(--surface-3); }
 .btn-ghost { background: transparent; border-color: var(--border); color: var(--muted); }
 .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+.btn-update {
+  background: rgba(34, 211, 238, 0.1); border-color: rgba(34, 211, 238, 0.35); color: #a5f3fc;
+}
+.btn-update:hover { background: rgba(34, 211, 238, 0.22); color: #fff; }
+.btn-update.has-update {
+  background: linear-gradient(135deg, #10b981, #059669); border-color: #34d399; color: #fff;
+  box-shadow: 0 0 18px rgba(16, 185, 129, 0.45);
+}
 .btn-lg { padding: 10px 20px; font-size: 14px; }
 .btn-sm { padding: 6px 11px; font-size: 12.5px; }
 .icon-btn {

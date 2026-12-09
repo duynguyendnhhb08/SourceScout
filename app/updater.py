@@ -114,11 +114,24 @@ async def _fetch_expected_sha256(sha256_url: str | None) -> str | None:
     return None
 
 
-def _spawn_windows_replacer(current_exe: Path, new_exe: Path, pid: int) -> None:
+def _spawn_windows_replacer(
+    current_exe: Path,
+    new_exe: Path,
+    pid: int,
+    relaunch_port: int | None = None,
+    reopen_browser: bool = False,
+) -> None:
     """Create and launch a detached helper script that waits for exit, swaps .exe, and relaunches."""
     upd_dir = new_exe.parent
     bat_path = upd_dir / "apply_update.bat"
     backup_exe = current_exe.with_suffix(".exe.bak")
+
+    extra_args = ["--updated"]
+    if not reopen_browser:
+        extra_args.append("--no-browser")
+    if relaunch_port:
+        extra_args.extend(["--port", str(relaunch_port)])
+    args_str = " ".join(extra_args)
 
     bat_content = f"""@echo off
 chcp 65001 >nul
@@ -149,7 +162,7 @@ exit /b 1
 
 :launch
 if exist "{backup_exe}" del /f /q "{backup_exe}" >nul 2>&1
-start "" "{current_exe}" --updated
+start "" "{current_exe}" {args_str}
 del /f /q "%~f0" >nul 2>&1
 """
     bat_path.write_text(bat_content, encoding="utf-8")
@@ -172,6 +185,7 @@ async def download_and_apply_update(
     latest_version: str,
     sha256_url: str | None = None,
     exit_delay_sec: float = 1.0,
+    reopen_browser: bool = False,
 ) -> dict[str, Any]:
     """Download new SourceScout.exe, verify integrity, spawn self-replacer, and exit current process."""
     current_exe = get_exe_path()
@@ -237,7 +251,15 @@ async def download_and_apply_update(
         UPDATE_STATE["progress_pct"] = 100
         UPDATE_STATE["message"] = f"Đang cài đặt v{latest_version} và khởi động lại..."
 
-        _spawn_windows_replacer(current_exe, new_exe, os.getpid())
+        active_port_env = os.environ.get("SOURCESCOUT_ACTIVE_PORT", "")
+        relaunch_port = int(active_port_env) if active_port_env.isdigit() else None
+        _spawn_windows_replacer(
+            current_exe,
+            new_exe,
+            os.getpid(),
+            relaunch_port=relaunch_port,
+            reopen_browser=reopen_browser,
+        )
 
         async def _exit_soon() -> None:
             await asyncio.sleep(exit_delay_sec)
