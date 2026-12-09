@@ -18,7 +18,7 @@ DEFAULT_HEADERS = {
     "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
 }
 
-_YJP_SEM = asyncio.Semaphore(3)
+_YJP_SEM = asyncio.Semaphore(1)
 
 
 async def _search_serper(query: str, max_results: int, api_key: str) -> list[dict[str, Any]]:
@@ -79,15 +79,22 @@ async def _search_tavily(
 
 
 async def search_yahoo_japan_web(query: str, max_results: int = 10) -> list[dict[str, Any]]:
-    """Fast, reliable zero-key search via Yahoo! Japan Web Search (ideal for Japan TikTok & X)."""
+    """Fast, reliable zero-key search via Yahoo! Japan Web Search with polite pacing & retry."""
+    html = ""
     async with _YJP_SEM:
         async with httpx.AsyncClient(timeout=14.0, follow_redirects=True, headers=DEFAULT_HEADERS) as client:
-            resp = await client.get(
-                "https://search.yahoo.co.jp/search",
-                params={"p": query, "ei": "UTF-8"},
-            )
-            resp.raise_for_status()
-            html = resp.text
+            for attempt in range(2):
+                resp = await client.get(
+                    "https://search.yahoo.co.jp/search",
+                    params={"p": query, "ei": "UTF-8"},
+                )
+                if resp.status_code in (429, 500, 502, 503) and attempt == 0:
+                    await asyncio.sleep(1.5)
+                    continue
+                resp.raise_for_status()
+                html = resp.text
+                break
+        await asyncio.sleep(0.35)
 
     soup = BeautifulSoup(html, "html.parser")
     out: list[dict[str, Any]] = []

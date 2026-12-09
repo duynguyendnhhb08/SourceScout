@@ -117,11 +117,22 @@ def score_and_deduplicate(
         q_overlap = len(query_toks & target_toks) / max(len(query_toks), 1)
         s_overlap = len(scene_toks & target_toks) / max(len(scene_toks), 1)
 
-        # Stronger weight on exact topic fidelity
-        base = 46 if item.match_type == "direct" else 44
-        score = base + int(q_overlap * 38) + int(s_overlap * 14)
+        # Direct closeness against the article's extracted Japanese core keywords!
+        core_kws = item.core_keywords or []
+        core_hits = 0
+        if core_kws:
+            for kw in core_kws:
+                if kw and (kw.lower() in target_text.lower() or (_tokenize(kw) & target_toks)):
+                    core_hits += 1
+        core_ratio = core_hits / max(len(core_kws), 1) if core_kws else q_overlap
 
-        if q_overlap == 0 and s_overlap == 0:
+        base = 42 if item.match_type == "direct" else 40
+        score = base + int(core_ratio * 34) + int(q_overlap * 24) + int(s_overlap * 8)
+
+        # Strictly penalize off-topic drift on direct matches
+        if item.match_type == "direct" and core_kws and core_hits == 0:
+            score -= 20
+        elif q_overlap == 0 and s_overlap == 0:
             score -= 14
 
         is_jp_news = _is_jp_news_channel(item.author, item.title)

@@ -167,8 +167,10 @@ async def search_api(req: SearchRequest) -> SearchResponse:
     settings = load_settings()
     warnings: list[str] = []
 
-    if req.custom_queries:
-        # Build scenes from user-edited queries
+    if req.custom_scenes:
+        scenes = req.custom_scenes
+        mode_used = "Tìm theo bộ từ khóa đã duyệt"
+    elif req.custom_queries:
         by_scene: dict[int, ScenePlan] = {}
         for q in req.custom_queries:
             sp = by_scene.setdefault(
@@ -176,7 +178,8 @@ async def search_api(req: SearchRequest) -> SearchResponse:
                 ScenePlan(
                     scene_index=q.scene_index,
                     scene_text=q.scene_text or req.content[:140],
-                    visual_theme=f"Phân cảnh {q.scene_index + 1} (Tùy chỉnh)",
+                    visual_theme=f"Đoạn tin {q.scene_index + 1} (Tùy chỉnh)",
+                    extracted_keywords=q.core_keywords,
                 ),
             )
             if q.match_type == "direct":
@@ -184,7 +187,7 @@ async def search_api(req: SearchRequest) -> SearchResponse:
             else:
                 sp.substitute_queries.append(q)
         scenes = [by_scene[k] for k in sorted(by_scene.keys())]
-        mode_used = "Custom Query Plan"
+        mode_used = "Tìm theo bộ từ khóa tùy chỉnh"
     else:
         scenes, mode_used, an_warnings = await analyze_content(
             content=req.content,

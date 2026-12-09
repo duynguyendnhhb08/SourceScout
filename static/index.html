@@ -79,9 +79,9 @@
         </div>
         <div class="sample-chips">
           <span class="sample-label">Tin mẫu Nhật:</span>
+          <button class="chip-sample" data-sample="sukiya_scandal">Vụ chuột trong súp miso Sukiya</button>
           <button class="chip-sample" data-sample="kyoto_overtourism">Quá tải du lịch Kyoto &amp; Yên yếu</button>
           <button class="chip-sample" data-sample="jp_inflation">Giá gạo &amp; siêu thị Nhật tăng giá</button>
-          <button class="chip-sample" data-sample="jp_labor">Thiếu nhân lực &amp; công sở Tokyo</button>
         </div>
       </div>
 
@@ -143,9 +143,12 @@
             <option value="ja">🇯🇵 Chỉ Tiếng Nhật (日本語 chuẩn gốc)</option>
             <option value="ja_vi">🇯🇵 Nhật + Việt</option>
           </select>
-          <button id="btnScan" class="btn btn-primary btn-lg">
+          <button id="btnAnalyzeOnly" class="btn btn-secondary btn-lg" title="Bước 1: Đọc nội dung và rút ra bộ từ khóa tiếng Nhật cận chủ đề để bạn kiểm tra/chỉnh trước khi quét">
+            🧠 1. Đọc &amp; Sinh từ khóa
+          </button>
+          <button id="btnScan" class="btn btn-primary btn-lg" title="Tự động chạy Bước 1 (Đọc & Sinh từ khóa) rồi tự chạy Bước 2 (Quét cả 3 nền tảng)">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            Quét tất cả nền tảng
+            ⚡ Đọc &amp; Quét ngay
           </button>
         </div>
       </div>
@@ -169,18 +172,19 @@
       <div class="strategy-card">
         <div class="strategy-header">
           <div class="strategy-title-row">
-            <h2>Chiến lược phân cảnh &amp; truy vấn đã sinh</h2>
+            <h2>Bước 1: Nội dung đã đọc &amp; Bộ từ khóa cận chủ đề</h2>
             <span id="metaSummary" class="meta-summary"></span>
           </div>
           <div class="strategy-actions">
             <button id="btnTogglePlan" class="btn btn-ghost btn-sm">Thu gọn</button>
-            <button id="btnRescanCustom" class="btn btn-secondary btn-sm hidden">↻ Quét lại theo truy vấn đã chỉnh</button>
+            <button id="btnRescanCustom" class="btn btn-primary btn-sm hidden">🔍 Bước 2: Tìm source theo bộ từ khóa này</button>
           </div>
         </div>
         <div id="scenePlanBody" class="scene-plan-body"></div>
       </div>
 
       <!-- Filter & Sort Bar -->
+      <div id="resultsBodyWrap">
       <div class="toolbar">
         <div class="tab-group" id="matchFilterTabs">
           <button class="tab-btn active" data-match="all">Tất cả <span id="cntAll" class="cnt">0</span></button>
@@ -217,6 +221,7 @@
       <div id="resultsGrid" class="results-grid"></div>
       <div id="emptyFiltered" class="empty-state hidden">
         <p>Không có kết quả nào khớp bộ lọc hiện tại. Hãy thử đổi bộ lọc nền tảng hoặc loại source.</p>
+      </div>
       </div>
     </section>
 

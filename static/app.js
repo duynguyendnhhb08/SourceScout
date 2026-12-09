@@ -1,19 +1,13 @@
 const SAMPLES = {
+  sukiya_scandal: `Chuỗi quán cơm bò lớn nhất Nhật Bản Sukiya gây chấn động dư luận sau khi một khách hàng phát hiện xác chuột nổi trong bát súp miso tại chi nhánh tỉnh Tottori.
+
+Sau làn sóng phẫn nộ dữ dội trên mạng xã hội, Sukiya buộc phải lên tiếng xin lỗi công khai và quyết định đóng cửa tạm thời hàng loạt cửa hàng trên toàn quốc để tổng vệ sinh.`,
   kyoto_overtourism: `Đồng Yên giảm giá sâu đang khiến lượng du khách nước ngoài đổ về Nhật Bản tăng kỷ lục trong năm nay, đặc biệt tại các điểm nóng như Kyoto và khu vực núi Phú Sĩ.
 
-Tại phố cổ Gion và chùa Kiyomizu-dera ở Kyoto, xe buýt công cộng luôn trong tình trạng quá tải khiến người dân địa phương gặp nhiều khó khăn khi đi làm và sinh hoạt hằng ngày.
+Tại phố cổ Gion và chùa Kiyomizu-dera ở Kyoto, xe buýt công cộng luôn trong tình trạng quá tải khiến người dân địa phương gặp nhiều khó khăn khi đi làm và sinh hoạt hằng ngày.`,
+  jp_inflation: `Giá gạo và các mặt hàng thực phẩm thiết yếu tại các siêu thị trên khắp Nhật Bản liên tục tăng cao trong thời gian gần đây khiến nhiều kệ gạo trống trơn.
 
-Chính quyền địa phương Nhật Bản đã phải dựng hàng rào che tầm nhìn, tăng phí tham quan và siết chặt quy định ứng xử đối với du khách quốc tế.`,
-  jp_inflation: `Giá gạo và các mặt hàng thực phẩm thiết yếu tại các siêu thị trên khắp Nhật Bản liên tục tăng cao trong thời gian gần đây do thời tiết nắng nóng cực đoan và chi phí vận chuyển leo thang.
-
-Nhiều hộ gia đình Nhật Bản cho biết họ phải thay đổi thói quen mua sắm, săn hàng giảm giá buổi tối tại siêu thị và cắt giảm chi tiêu ăn uống bên ngoài.
-
-Trước sức ép vật giá leo thang trong khi tiền lương thực tế tăng chậm, chính phủ Nhật Bản và Ngân hàng Trung ương (BOJ) đang đối mặt nhiều bài toán khó về chính sách kinh tế.`,
-  jp_labor: `Tình trạng già hóa dân số và thiếu hụt nhân lực nghiêm trọng đang buộc hàng loạt doanh nghiệp tại Tokyo và các thành phố lớn ở Nhật Bản phải thay đổi cách vận hành.
-
-Nhiều chuỗi cửa hàng tiện lợi Konbini, nhà hàng và nhà máy phải tăng cường ứng dụng robot tự động hóa và mở rộng tuyển dụng lao động nước ngoài theo diện kỹ năng đặc định (Tokutei).
-
-Dù mức lương khởi điểm tại một số tập đoàn lớn đã được nâng lên, áp lực công việc và văn hóa tăng ca vẫn là rào cản lớn với giới trẻ Nhật Bản.`,
+Nhiều hộ gia đình Nhật Bản cho biết họ phải đi săn hàng giảm giá buổi tối tại siêu thị và cắt giảm chi tiêu vì vật giá quá đắt đỏ.`,
 };
 
 const state = {
@@ -174,34 +168,10 @@ function getSelectedPlatforms() {
   return plats;
 }
 
-async function runSearch(useCustomQueries = false) {
-  const content = document.getElementById('contentInput').value.trim();
-  if (content.length < 2) {
-    showToast('Vui lòng nhập nội dung hoặc kịch bản cần tìm source.');
-    return;
-  }
-  const platforms = getSelectedPlatforms();
-  if (!platforms.length) {
-    showToast('Hãy chọn ít nhất 1 nền tảng (YouTube, TikTok hoặc X).');
-    return;
-  }
-
-  const btnScan = document.getElementById('btnScan');
-  const loading = document.getElementById('loadingPanel');
-  const welcome = document.getElementById('welcomeState');
-  const warningsBox = document.getElementById('warningsBox');
-
-  btnScan.disabled = true;
-  welcome.classList.add('hidden');
-  warningsBox.classList.add('hidden');
-  loading.classList.remove('hidden');
-  document.getElementById('loadingTitle').textContent = useCustomQueries
-    ? 'Đang quét lại với danh sách từ khóa bạn đã chỉnh...'
-    : 'Đang phân tích nội dung, sinh source thay thế (B-roll) & quét đa nền tảng...';
-
-  const payload = {
-    content,
-    platforms,
+function buildBasePayload() {
+  return {
+    content: document.getElementById('contentInput').value.trim(),
+    platforms: getSelectedPlatforms(),
     include_substitutes: document.getElementById('optSubstitutes').checked,
     split_scenes: document.getElementById('optSplitScenes').checked,
     japan_only: document.getElementById('optJapanOnly').checked,
@@ -210,13 +180,102 @@ async function runSearch(useCustomQueries = false) {
     depth: document.getElementById('optDepth').value,
     language_mode: document.getElementById('optLang').value,
   };
+}
 
-  if (useCustomQueries) {
-    const flat = [];
-    for (const sc of state.editableScenes) {
-      flat.push(...sc.direct_queries, ...sc.substitute_queries);
+async function runAnalyzeStep(autoProceedToSearch = false) {
+  const payload = buildBasePayload();
+  if (payload.content.length < 2) {
+    showToast('Vui lòng nhập nội dung bài tin cần tìm source.');
+    return;
+  }
+  if (!payload.platforms.length) {
+    showToast('Hãy chọn ít nhất 1 nền tảng (YouTube, TikTok hoặc X).');
+    return;
+  }
+
+  const btnScan = document.getElementById('btnScan');
+  const btnAnalyze = document.getElementById('btnAnalyzeOnly');
+  const loading = document.getElementById('loadingPanel');
+  const welcome = document.getElementById('welcomeState');
+  const warningsBox = document.getElementById('warningsBox');
+
+  btnScan.disabled = true;
+  btnAnalyze.disabled = true;
+  welcome.classList.add('hidden');
+  warningsBox.classList.add('hidden');
+  loading.classList.remove('hidden');
+  document.getElementById('loadingTitle').textContent = 'Bước 1/2: Đang đọc nội dung & rút ra bộ từ khóa tiếng Nhật cận chủ đề...';
+  document.getElementById('loadingSub').textContent = 'Phân tích từng đoạn tin, trích xuất tên riêng, sự việc và từ khóa cốt lõi.';
+
+  try {
+    const resp = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(err.detail || 'Lỗi khi phân tích nội dung');
     }
-    payload.custom_queries = flat;
+    const plan = await resp.json();
+    state.editableScenes = JSON.parse(JSON.stringify(plan.scenes || []));
+    state.planDirty = false;
+
+    document.getElementById('resultsSection').classList.remove('hidden');
+    document.getElementById('scenePlanBody').classList.remove('hidden');
+    document.getElementById('btnTogglePlan').textContent = 'Thu gọn';
+    document.getElementById('metaSummary').textContent =
+      `Đã đọc ${state.editableScenes.length} đoạn tin · ${plan.mode_used}`;
+    renderScenePlan();
+
+    if (autoProceedToSearch) {
+      // Immediately proceed to Step 2 using the exact extracted scenes/keywords!
+      await runSearch(true);
+    } else {
+      document.getElementById('resultsBodyWrap').classList.add('hidden');
+      const rescanBtn = document.getElementById('btnRescanCustom');
+      rescanBtn.textContent = '🔍 Bước 2: Tìm source theo bộ từ khóa này';
+      rescanBtn.classList.remove('hidden');
+      showToast('Bước 1 hoàn tất! Kiểm tra/chỉnh từ khóa rồi bấm "Bước 2: Tìm source".');
+    }
+  } catch (err) {
+    showToast(`Lỗi: ${err.message}`);
+  } finally {
+    if (!autoProceedToSearch) {
+      btnScan.disabled = false;
+      btnAnalyze.disabled = false;
+      loading.classList.add('hidden');
+    }
+  }
+}
+
+async function runSearch(useCustomPlan = false) {
+  const payload = buildBasePayload();
+  if (payload.content.length < 2) {
+    showToast('Vui lòng nhập nội dung bài tin cần tìm source.');
+    return;
+  }
+  if (!payload.platforms.length) {
+    showToast('Hãy chọn ít nhất 1 nền tảng (YouTube, TikTok hoặc X).');
+    return;
+  }
+
+  const btnScan = document.getElementById('btnScan');
+  const btnAnalyze = document.getElementById('btnAnalyzeOnly');
+  const loading = document.getElementById('loadingPanel');
+  const welcome = document.getElementById('welcomeState');
+  const warningsBox = document.getElementById('warningsBox');
+
+  btnScan.disabled = true;
+  btnAnalyze.disabled = true;
+  welcome.classList.add('hidden');
+  warningsBox.classList.add('hidden');
+  loading.classList.remove('hidden');
+  document.getElementById('loadingTitle').textContent = 'Bước 2/2: Đang quét YouTube, TikTok & X theo bộ từ khóa cận chủ đề...';
+  document.getElementById('loadingSub').textContent = 'Ưu tiên clip hiện trường thật, đài thời sự Nhật và lọc sát từ khóa cốt lõi.';
+
+  if (useCustomPlan && state.editableScenes.length) {
+    payload.custom_scenes = state.editableScenes;
   }
 
   try {
@@ -235,6 +294,7 @@ async function runSearch(useCustomQueries = false) {
     showToast(`Lỗi: ${err.message}`);
   } finally {
     btnScan.disabled = false;
+    btnAnalyze.disabled = false;
     loading.classList.add('hidden');
   }
 }
@@ -251,6 +311,7 @@ function applySearchResponse(data) {
 
   document.getElementById('welcomeState').classList.add('hidden');
   document.getElementById('resultsSection').classList.remove('hidden');
+  document.getElementById('resultsBodyWrap').classList.remove('hidden');
   document.getElementById('btnRescanCustom').classList.add('hidden');
 
   // Warnings
@@ -327,13 +388,24 @@ function renderScenePlan() {
       </span>
     `).join('');
 
+    const coreKwHtml = (sc.extracted_keywords || []).length
+      ? `<div class="core-kw-row"><span class="muted-sm">Từ khóa cốt lõi rút từ bài:</span>${sc.extracted_keywords.map((k) => `<span class="core-kw-pill">${escapeHtml(k)}</span>`).join('')}</div>`
+      : '';
+    const jaBoxHtml = (sc.translated_ja || coreKwHtml)
+      ? `<div class="scene-ja-box">
+          ${sc.translated_ja ? `<div><strong>🇯🇵 Nội dung đọc sang tiếng Nhật:</strong> ${escapeHtml(sc.translated_ja)}</div>` : ''}
+          ${coreKwHtml}
+        </div>`
+      : '';
+
     return `
       <div class="scene-row">
         <div class="scene-row-head">
-          <span class="scene-badge">Phân cảnh ${sc.scene_index + 1}</span>
+          <span class="scene-badge">Đoạn tin ${sc.scene_index + 1}</span>
           <span class="scene-theme">${escapeHtml(sc.visual_theme)}</span>
         </div>
         <div class="scene-quote">"${escapeHtml(sc.scene_text)}"</div>
+        ${jaBoxHtml}
         <div class="query-chips-wrap">
           ${directChips}
           ${subChips}
@@ -612,7 +684,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
-  document.getElementById('btnScan').addEventListener('click', () => runSearch(false));
+  document.getElementById('btnAnalyzeOnly').addEventListener('click', () => runAnalyzeStep(false));
+  document.getElementById('btnScan').addEventListener('click', () => runAnalyzeStep(true));
   document.getElementById('btnRescanCustom').addEventListener('click', () => runSearch(true));
 
   document.getElementById('btnTogglePlan').addEventListener('click', (e) => {
@@ -647,9 +720,10 @@ document.addEventListener('DOMContentLoaded', () => {
           query: q.trim(),
           match_type: type,
           reason: type === 'direct' ? 'Từ khóa trực tiếp bạn thêm thủ công' : 'B-roll thay thế bạn thêm thủ công',
-          language: 'en',
+          language: 'ja',
           scene_index: sc.scene_index,
           scene_text: sc.scene_text,
+          core_keywords: sc.extracted_keywords || [],
         });
         state.planDirty = true;
         document.getElementById('btnRescanCustom').classList.remove('hidden');

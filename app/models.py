@@ -16,12 +16,15 @@ class QueryItem(BaseModel):
     language: str = "ja"
     scene_index: int = 0
     scene_text: str = ""
+    core_keywords: list[str] = Field(default_factory=list)
 
 
 class ScenePlan(BaseModel):
     scene_index: int
     scene_text: str
     visual_theme: str
+    translated_ja: str = ""
+    extracted_keywords: list[str] = Field(default_factory=list)
     direct_queries: list[QueryItem] = Field(default_factory=list)
     substitute_queries: list[QueryItem] = Field(default_factory=list)
 
@@ -44,6 +47,7 @@ class SourceItem(BaseModel):
     relevance_score: int = 50
     match_reason: str = ""
     matched_query: str = ""
+    core_keywords: list[str] = Field(default_factory=list)
     scene_index: int = 0
     scene_text: str = ""
     is_short: bool = False
@@ -64,6 +68,7 @@ class SearchRequest(BaseModel):
     depth: DepthType = "standard"
     language_mode: LanguageMode = "ja_en"
     custom_queries: Optional[list[QueryItem]] = None
+    custom_scenes: Optional[list[ScenePlan]] = None
 
 
 class SearchResponse(BaseModel):

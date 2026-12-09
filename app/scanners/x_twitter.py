@@ -66,17 +66,12 @@ def _compact_x_query(query: str) -> str:
     return " ".join(chosen)
 
 
-async def _scan_yahoo_realtime_x(q: QueryItem, per_query: int) -> list[SourceItem]:
-    """Fetch live Japanese X/Twitter posts via Yahoo! Japan Realtime Search (__NEXT_DATA__)."""
-    compact_q = _compact_x_query(q.query)
-    if not compact_q:
-        return []
-
+async def _fetch_realtime_entries(query_str: str) -> list[dict[str, Any]]:
     async with _RT_SEM:
         async with httpx.AsyncClient(timeout=14.0, follow_redirects=True, headers=DEFAULT_HEADERS) as client:
             resp = await client.get(
                 "https://search.yahoo.co.jp/realtime/search",
-                params={"p": compact_q},
+                params={"p": query_str},
             )
             resp.raise_for_status()
             html = resp.text
@@ -88,9 +83,35 @@ async def _scan_yahoo_realtime_x(q: QueryItem, per_query: int) -> list[SourceIte
 
     data = json.loads(nd.string)
     page_data = data.get("props", {}).get("pageProps", {}).get("pageData", {})
-    entries = page_data.get("timeline", {}).get("entry", []) if isinstance(page_data, dict) else []
+    return page_data.get("timeline", {}).get("entry", []) if isinstance(page_data, dict) else []
+
+
+async def _scan_yahoo_realtime_x(q: QueryItem, per_query: int) -> list[SourceItem]:
+    """Fetch live Japanese X/Twitter posts via Yahoo! Japan Realtime Search with smart 2-keyword fallback."""
+    compact_q = _compact_x_query(q.query)
+    if not compact_q:
+        return []
+
+    entries = await _fetch_realtime_entries(compact_q)
+    used_q = compact_q
+
+    # If 3-word phrase was too narrow, try sharp 2-word pairs anchored to the main subject (never drop to 1 generic word!)
+    if not entries and q.core_keywords and len(q.core_keywords) >= 2:
+        anchor = q.core_keywords[0]
+        for second in q.core_keywords[1:5]:
+            if len(second) > 6:
+                continue
+            q2 = f"{anchor} {second}"
+            if q2 == compact_q:
+                continue
+            entries = await _fetch_realtime_entries(q2)
+            if entries:
+                used_q = q2
+                break
+
     if not entries:
         return []
+    compact_q = used_q
 
     # Score & rank entries: video > photo > high-engagement > shocking eyewitness keywords
     shock_kw = ("衝撃", "瞬間", "現場", "迷惑", "炎上", "怒り", "悲鳴", "ヤバい", "逮捕", "ドラレコ", "防犯カメラ", "大混乱", "高騰")
@@ -172,6 +193,7 @@ async def _scan_yahoo_realtime_x(q: QueryItem, per_query: int) -> list[SourceIte
                 snippet=body[:280],
                 match_reason=q.reason,
                 matched_query=compact_q,
+                core_keywords=q.core_keywords,
                 scene_index=q.scene_index,
                 scene_text=q.scene_text,
                 is_short=has_video,
@@ -230,6 +252,7 @@ async def scan_x(
                             snippet=(r.get("body") or "")[:260] or None,
                             match_reason=q.reason,
                             matched_query=short_q,
+                            core_keywords=q.core_keywords,
                             scene_index=q.scene_index,
                             scene_text=q.scene_text,
                             embed_url=f"https://twitframe.com/show?url={clean_url}",
@@ -250,12 +273,10 @@ async def scan_x(
                 if not warnings:
                     warnings.append(f"X Realtime tạm lỗi ({type(exc).__name__}), đã chuyển sang Yahoo! Web.")
 
-            # 3. Supplement with Yahoo! Japan Web Search (site:x.com) if still below quota
-            if len(items) < per_query:
+            # 3. Only hit Yahoo! Web Search if Realtime returned 0 results (keeps traffic light & avoids 429)
+            if not items:
                 short_q = _compact_x_query(q.query)
-                rows, warn = await web_search(f"site:x.com {short_q}", settings, max_results=per_query * 2)
-                if warn and not items and not warnings:
-                    warnings.append(f"X (Twitter): {warn}")
+                rows, _ = await web_search(f"site:x.com {short_q}", settings, max_results=per_query * 2)
                 for r in rows:
                     norm = _normalize_x_url(r.get("href", ""))
                     if not norm:
@@ -279,6 +300,7 @@ async def scan_x(
                             snippet=(r.get("body") or "")[:260] or None,
                             match_reason=q.reason,
                             matched_query=short_q,
+                            core_keywords=q.core_keywords,
                             scene_index=q.scene_index,
                             scene_text=q.scene_text,
                             embed_url=f"https://twitframe.com/show?url={clean_url}",

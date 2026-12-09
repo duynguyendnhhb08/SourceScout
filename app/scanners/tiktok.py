@@ -5,9 +5,12 @@ import hashlib
 import re
 
 import httpx
+from bs4 import BeautifulSoup
 
 from ..models import AppSettings, QueryItem, SourceItem
 from .web_search import DEFAULT_HEADERS, web_search
+
+_YVID_SEM = asyncio.Semaphore(2)
 
 
 def _make_id(url: str) -> str:
@@ -15,7 +18,6 @@ def _make_id(url: str) -> str:
 
 
 def _normalize_tiktok_url(raw_url: str) -> tuple[str, str | None, str | None] | None:
-    """Return (clean_url, author_handle, video_id) for TikTok video/photo/discover links."""
     if not raw_url or "tiktok.com" not in raw_url.lower():
         return None
     clean = raw_url.split("?")[0].rstrip("/")
@@ -30,41 +32,98 @@ def _normalize_tiktok_url(raw_url: str) -> tuple[str, str | None, str | None] | 
         handle, vid = m2.group(1), m2.group(2)
         return f"https://www.tiktok.com/@{handle}/photo/{vid}", f"@{handle}", vid
 
-    if "/discover/" in clean.lower() or "/tag/" in clean.lower():
-        return clean, "TikTok Discover", None
-
     return None
 
 
-def _compact_tiktok_query(query: str) -> str:
-    noise = {"4k", "b-roll", "broll", "footage", "news", "映像", "ニュース"}
-    parts = [w for w in query.split() if w.lower() not in noise]
-    chosen = parts[:3] if parts else query.split()[:3]
+def _compact_tiktok_query(q: QueryItem, max_words: int = 3) -> str:
+    noise = {"4k", "b-roll", "broll", "footage", "news", "映像", "ニュース", "現場", "衝撃", "日本"}
+    parts = [w for w in q.query.split() if w.lower() not in noise]
+    if not parts and q.core_keywords:
+        parts = list(q.core_keywords)
+    chosen = parts[:max_words] if parts else q.query.split()[:max_words]
     return " ".join(chosen)
 
 
-async def _enrich_tiktok_oembed(client: httpx.AsyncClient, item: SourceItem) -> None:
-    if "/video/" not in item.url:
-        return
-    try:
-        resp = await client.get(
-            "https://www.tiktok.com/oembed",
-            params={"url": item.url},
-            timeout=6.0,
+def _parse_duration_sec(dur_text: str | None) -> int | None:
+    if not dur_text:
+        return None
+    parts = [int(p) for p in dur_text.split(":") if p.isdigit()]
+    if len(parts) == 2:
+        return parts[0] * 60 + parts[1]
+    if len(parts) == 3:
+        return parts[0] * 3600 + parts[1] * 60 + parts[2]
+    return None
+
+
+async def _scan_yahoo_video_tiktok(query_text: str, q: QueryItem, per_query: int) -> list[SourceItem]:
+    """Primary zero-key TikTok video scanner via Yahoo! Japan Video Search (real titles, thumbnails, durations)."""
+    async with _YVID_SEM:
+        async with httpx.AsyncClient(timeout=14.0, follow_redirects=True, headers=DEFAULT_HEADERS) as client:
+            resp = await client.get(
+                "https://search.yahoo.co.jp/video/search",
+                params={"p": f"site:tiktok.com {query_text}"},
+            )
+            resp.raise_for_status()
+            html = resp.text
+
+    soup = BeautifulSoup(html, "html.parser")
+    by_url: dict[str, dict] = {}
+
+    for a in soup.find_all("a", href=True):
+        norm = _normalize_tiktok_url(str(a["href"]))
+        if not norm:
+            continue
+        clean_url, author, vid = norm
+        rec = by_url.setdefault(
+            clean_url,
+            {"url": clean_url, "author": author, "vid": vid, "title": "", "thumb": None, "duration": None},
         )
-        if resp.status_code != 200:
-            return
-        data = resp.json()
-        if data.get("thumbnail_url"):
-            item.thumbnail = data["thumbnail_url"]
-        if data.get("title") and len(data["title"].strip()) > 3:
-            item.title = data["title"].strip()
-        if data.get("author_name"):
-            item.author = data["author_name"]
-        if data.get("author_url"):
-            item.author_url = data["author_url"]
-    except Exception:
-        return
+
+        img = a.find("img")
+        if img and img.get("src") and str(img["src"]).startswith("http"):
+            rec["thumb"] = str(img["src"])
+
+        raw_txt = a.get_text(" ", strip=True)
+        # Strip leading raw URL if Yahoo includes it inside link text
+        txt = re.sub(r"^https?://\S+\s*", "", raw_txt).strip()
+        dur_m = re.search(r"\b(\d{1,2}:\d{2}(?::\d{2})?)\s*$", txt)
+        if dur_m:
+            rec["duration"] = dur_m.group(1)
+            txt = txt[: dur_m.start()].strip()
+        txt = re.sub(r"\s*[-|]\s*TikTok\s*$", "", txt, flags=re.IGNORECASE).strip()
+        if txt and len(txt) > len(rec["title"]):
+            rec["title"] = txt
+
+    out: list[SourceItem] = []
+    for rec in by_url.values():
+        vid = rec["vid"]
+        author = rec["author"]
+        dur_text = rec["duration"]
+        out.append(
+            SourceItem(
+                id=_make_id(rec["url"]),
+                platform="tiktok",
+                match_type=q.match_type,
+                title=rec["title"] or f"TikTok video by {author}",
+                url=rec["url"],
+                thumbnail=rec["thumb"],
+                author=author,
+                author_url=f"https://www.tiktok.com/{author}" if author and author.startswith("@") else None,
+                duration_sec=_parse_duration_sec(dur_text),
+                duration_text=dur_text,
+                match_reason=q.reason,
+                matched_query=query_text,
+                core_keywords=q.core_keywords,
+                scene_index=q.scene_index,
+                scene_text=q.scene_text,
+                is_short=True,
+                embed_url=f"https://www.tiktok.com/embed/v2/{vid}" if vid else None,
+                source_engine="Yahoo! Video TikTok (Free)",
+            )
+        )
+        if len(out) >= per_query:
+            break
+    return out
 
 
 async def scan_tiktok(
@@ -78,73 +137,69 @@ async def scan_tiktok(
 
     async def run_one(q: QueryItem) -> list[SourceItem]:
         async with sem:
-            short_q = _compact_tiktok_query(q.query)
-            search_q = f"site:tiktok.com {short_q}"
-            rows, warn = await web_search(
-                search_q,
-                settings,
-                max_results=max(per_query * 3, 12),
-                include_domains=["tiktok.com"],
-            )
-            if warn and not warnings:
-                warnings.append(f"TikTok: {warn}")
+            short_q = _compact_tiktok_query(q, max_words=3)
 
-            items: list[SourceItem] = []
-            seen: set[str] = set()
-            for r in rows:
-                norm = _normalize_tiktok_url(r.get("href", ""))
-                if not norm:
-                    continue
-                clean_url, author, vid = norm
-                if clean_url in seen:
-                    continue
-                seen.add(clean_url)
-
-                title = (r.get("title") or "").strip()
-                title = re.sub(r"\s*[-|]\s*TikTok\s*$", "", title, flags=re.IGNORECASE).strip()
-                if not title:
-                    title = f"TikTok clip by {author or 'creator'}"
-
-                embed_url = f"https://www.tiktok.com/embed/v2/{vid}" if vid else None
-                author_url = f"https://www.tiktok.com/{author}" if author and author.startswith("@") else None
-
-                items.append(
-                    SourceItem(
-                        id=_make_id(clean_url),
-                        platform="tiktok",
-                        match_type=q.match_type,
-                        title=title,
-                        url=clean_url,
-                        thumbnail=r.get("image"),
-                        author=author,
-                        author_url=author_url,
-                        published=r.get("date"),
-                        snippet=(r.get("body") or "")[:220] or None,
-                        match_reason=q.reason,
-                        matched_query=short_q,
-                        scene_index=q.scene_index,
-                        scene_text=q.scene_text,
-                        is_short=True,
-                        embed_url=embed_url,
-                        source_engine=r.get("engine", "Yahoo! Japan Search"),
-                    )
+            # 1. If user explicitly configured Serper/Tavily, use those first
+            if settings.serper_api_key.strip() or settings.tavily_api_key.strip():
+                rows, _ = await web_search(
+                    f"site:tiktok.com {short_q}",
+                    settings,
+                    max_results=max(per_query * 3, 12),
+                    include_domains=["tiktok.com"],
                 )
+                items: list[SourceItem] = []
+                seen: set[str] = set()
+                for r in rows:
+                    norm = _normalize_tiktok_url(r.get("href", ""))
+                    if not norm:
+                        continue
+                    clean_url, author, vid = norm
+                    if clean_url in seen:
+                        continue
+                    seen.add(clean_url)
+                    title = re.sub(r"\s*[-|]\s*TikTok\s*$", "", (r.get("title") or "").strip(), flags=re.IGNORECASE)
+                    items.append(
+                        SourceItem(
+                            id=_make_id(clean_url),
+                            platform="tiktok",
+                            match_type=q.match_type,
+                            title=title or f"TikTok clip by {author}",
+                            url=clean_url,
+                            thumbnail=r.get("image"),
+                            author=author,
+                            author_url=f"https://www.tiktok.com/{author}" if author and author.startswith("@") else None,
+                            published=r.get("date"),
+                            snippet=(r.get("body") or "")[:220] or None,
+                            match_reason=q.reason,
+                            matched_query=short_q,
+                            core_keywords=q.core_keywords,
+                            scene_index=q.scene_index,
+                            scene_text=q.scene_text,
+                            is_short=True,
+                            embed_url=f"https://www.tiktok.com/embed/v2/{vid}" if vid else None,
+                            source_engine=r.get("engine", "Search API"),
+                        )
+                    )
+                    if len(items) >= per_query:
+                        return items
 
-            # Prefer actual /video/ clips; drop generic /discover/ hub pages when real posts exist
-            real_posts = [x for x in items if "/video/" in x.url or "/photo/" in x.url]
-            chosen_items = real_posts if real_posts else items
-            chosen_items.sort(key=lambda x: 0 if "/video/" in x.url else 1)
-            return chosen_items[:per_query]
+            # 2. Primary Zero-Key Engine: Yahoo! Japan Video Search (fast, real thumbnails + durations!)
+            try:
+                items = await _scan_yahoo_video_tiktok(short_q, q, per_query=per_query)
+                if not items and q.core_keywords and len(q.core_keywords) >= 2:
+                    # Retry with sharpest 2 core keywords (e.g. "すき家 ネズミ" instead of overly specific 3-word phrase)
+                    fallback_q = f"{q.core_keywords[0]} {q.core_keywords[-1] if len(q.core_keywords[1]) > 5 else q.core_keywords[1]}"
+                    if fallback_q != short_q:
+                        items = await _scan_yahoo_video_tiktok(fallback_q, q, per_query=per_query)
+                return items
+            except Exception as exc:
+                if not warnings:
+                    warnings.append(f"TikTok tạm lỗi ({type(exc).__name__})")
+                return []
 
     batches = await asyncio.gather(*(run_one(q) for q in queries), return_exceptions=True)
     for b in batches:
         if isinstance(b, list):
             results.extend(b)
-
-    # Enrich TikTok video clips concurrently via official TikTok oEmbed API for real HD thumbnails
-    video_items = [it for it in results if "/video/" in it.url and not it.thumbnail][:18]
-    if video_items:
-        async with httpx.AsyncClient(headers=DEFAULT_HEADERS) as client:
-            await asyncio.gather(*(_enrich_tiktok_oembed(client, it) for it in video_items), return_exceptions=True)
 
     return results, warnings
