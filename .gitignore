@@ -1,0 +1,18 @@
+# Python & virtualenvs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Build outputs
+build/
+dist/
+*.spec
+
+# Local user secrets & runtime data
+data/settings.json
+data/history.json
+data/_*.py
+*.log
+*.bak
