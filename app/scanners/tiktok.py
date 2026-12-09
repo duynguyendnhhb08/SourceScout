@@ -3,12 +3,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
-from typing import Any
 
 import httpx
 
 from ..models import AppSettings, QueryItem, SourceItem
-from .web_search import web_search
+from .web_search import DEFAULT_HEADERS, web_search
 
 
 def _make_id(url: str) -> str:
@@ -16,28 +15,32 @@ def _make_id(url: str) -> str:
 
 
 def _normalize_tiktok_url(raw_url: str) -> tuple[str, str | None, str | None] | None:
-    """Return (clean_url, author_handle, video_id) for TikTok video/discover links."""
+    """Return (clean_url, author_handle, video_id) for TikTok video/photo/discover links."""
     if not raw_url or "tiktok.com" not in raw_url.lower():
         return None
     clean = raw_url.split("?")[0].rstrip("/")
 
-    # Direct video post: https://www.tiktok.com/@user/video/1234567890
     m = re.search(r"tiktok\.com/@([^/]+)/video/(\d+)", clean, flags=re.IGNORECASE)
     if m:
         handle, vid = m.group(1), m.group(2)
         return f"https://www.tiktok.com/@{handle}/video/{vid}", f"@{handle}", vid
 
-    # Photo slideshow post: https://www.tiktok.com/@user/photo/1234567890
     m2 = re.search(r"tiktok\.com/@([^/]+)/photo/(\d+)", clean, flags=re.IGNORECASE)
     if m2:
         handle, vid = m2.group(1), m2.group(2)
         return f"https://www.tiktok.com/@{handle}/photo/{vid}", f"@{handle}", vid
 
-    # Discover / tag hub pages (still useful as curated source collections if direct videos are scarce)
     if "/discover/" in clean.lower() or "/tag/" in clean.lower():
         return clean, "TikTok Discover", None
 
     return None
+
+
+def _compact_tiktok_query(query: str) -> str:
+    noise = {"4k", "b-roll", "broll", "footage", "news", "映像", "ニュース"}
+    parts = [w for w in query.split() if w.lower() not in noise]
+    chosen = parts[:3] if parts else query.split()[:3]
+    return " ".join(chosen)
 
 
 async def _enrich_tiktok_oembed(client: httpx.AsyncClient, item: SourceItem) -> None:
@@ -47,7 +50,7 @@ async def _enrich_tiktok_oembed(client: httpx.AsyncClient, item: SourceItem) -> 
         resp = await client.get(
             "https://www.tiktok.com/oembed",
             params={"url": item.url},
-            timeout=5.5,
+            timeout=6.0,
         )
         if resp.status_code != 200:
             return
@@ -75,12 +78,12 @@ async def scan_tiktok(
 
     async def run_one(q: QueryItem) -> list[SourceItem]:
         async with sem:
-            short_q = " ".join(q.query.split()[:5])
+            short_q = _compact_tiktok_query(q.query)
             search_q = f"site:tiktok.com {short_q}"
             rows, warn = await web_search(
                 search_q,
                 settings,
-                max_results=max(per_query * 2, 8),
+                max_results=max(per_query * 3, 12),
                 include_domains=["tiktok.com"],
             )
             if warn and not warnings:
@@ -98,7 +101,7 @@ async def scan_tiktok(
                 seen.add(clean_url)
 
                 title = (r.get("title") or "").strip()
-                title = re.sub(r"\s*\|\s*TikTok\s*$", "", title, flags=re.IGNORECASE).strip()
+                title = re.sub(r"\s*[-|]\s*TikTok\s*$", "", title, flags=re.IGNORECASE).strip()
                 if not title:
                     title = f"TikTok clip by {author or 'creator'}"
 
@@ -118,32 +121,28 @@ async def scan_tiktok(
                         published=r.get("date"),
                         snippet=(r.get("body") or "")[:220] or None,
                         match_reason=q.reason,
-                        matched_query=q.query,
+                        matched_query=short_q,
                         scene_index=q.scene_index,
                         scene_text=q.scene_text,
                         is_short=True,
                         embed_url=embed_url,
-                        source_engine=r.get("engine", "Web Index"),
+                        source_engine=r.get("engine", "Yahoo! Japan Search"),
                     )
                 )
-                if len(items) >= per_query:
-                    break
 
-            # Prefer actual video links first
-            items.sort(key=lambda x: 0 if "/video/" in x.url else 1)
-            return items
+            # Prefer actual /video/ clips over /photo/ or /discover/
+            items.sort(key=lambda x: 0 if "/video/" in x.url else (1 if "/photo/" in x.url else 2))
+            return items[:per_query]
 
     batches = await asyncio.gather(*(run_one(q) for q in queries), return_exceptions=True)
     for b in batches:
         if isinstance(b, list):
             results.extend(b)
 
-    # Enrich up to 14 TikTok video items concurrently via official public TikTok oEmbed API
-    video_items = [it for it in results if "/video/" in it.url and not it.thumbnail][:14]
+    # Enrich TikTok video clips concurrently via official TikTok oEmbed API for real HD thumbnails
+    video_items = [it for it in results if "/video/" in it.url and not it.thumbnail][:18]
     if video_items:
-        async with httpx.AsyncClient(
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        ) as client:
+        async with httpx.AsyncClient(headers=DEFAULT_HEADERS) as client:
             await asyncio.gather(*(_enrich_tiktok_oembed(client, it) for it in video_items), return_exceptions=True)
 
     return results, warnings

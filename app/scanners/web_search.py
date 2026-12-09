@@ -1,12 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
-from ddgs import DDGS
+from bs4 import BeautifulSoup
 
 from ..models import AppSettings
+
+DEFAULT_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept-Language": "ja,en-US;q=0.9,en;q=0.8",
+}
+
+_YJP_SEM = asyncio.Semaphore(3)
 
 
 async def _search_serper(query: str, max_results: int, api_key: str) -> list[dict[str, Any]]:
@@ -14,7 +26,7 @@ async def _search_serper(query: str, max_results: int, api_key: str) -> list[dic
         resp = await client.post(
             "https://google.serper.dev/search",
             headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
-            json={"q": query, "num": max(max_results, 10)},
+            json={"q": query, "num": max(max_results, 10), "gl": "jp", "hl": "ja"},
         )
         resp.raise_for_status()
         data = resp.json()
@@ -33,7 +45,12 @@ async def _search_serper(query: str, max_results: int, api_key: str) -> list[dic
     return out
 
 
-async def _search_tavily(query: str, max_results: int, api_key: str, include_domains: list[str] | None = None) -> list[dict[str, Any]]:
+async def _search_tavily(
+    query: str,
+    max_results: int,
+    api_key: str,
+    include_domains: list[str] | None = None,
+) -> list[dict[str, Any]]:
     payload: dict[str, Any] = {
         "api_key": api_key,
         "query": query,
@@ -61,37 +78,82 @@ async def _search_tavily(query: str, max_results: int, api_key: str, include_dom
     return out
 
 
-_DDGS_LOCK = asyncio.Lock()
+async def search_yahoo_japan_web(query: str, max_results: int = 10) -> list[dict[str, Any]]:
+    """Fast, reliable zero-key search via Yahoo! Japan Web Search (ideal for Japan TikTok & X)."""
+    async with _YJP_SEM:
+        async with httpx.AsyncClient(timeout=14.0, follow_redirects=True, headers=DEFAULT_HEADERS) as client:
+            resp = await client.get(
+                "https://search.yahoo.co.jp/search",
+                params={"p": query, "ei": "UTF-8"},
+            )
+            resp.raise_for_status()
+            html = resp.text
 
-
-def _search_ddgs_sync(query: str, max_results: int) -> list[dict[str, Any]]:
-    ddgs = DDGS(timeout=12)
-    rows = ddgs.text(query, max_results=max_results)
+    soup = BeautifulSoup(html, "html.parser")
     out: list[dict[str, Any]] = []
-    for r in rows or []:
-        href = r.get("href") or r.get("link") or ""
-        if not href.startswith("http"):
+    seen: set[str] = set()
+
+    for card in soup.select("div.sw-CardBase, div.Algo"):
+        a = card.find("a", href=True)
+        if not a:
             continue
+        href = unquote(str(a["href"]).strip())
+        if not href.startswith("http") or "yahoo.co.jp" in href.lower():
+            continue
+        norm_key = href.split("?")[0].rstrip("/").lower()
+        if norm_key in seen:
+            continue
+        seen.add(norm_key)
+
+        h3 = card.find("h3")
+        title = (h3.get_text(" ", strip=True) if h3 else a.get_text(" ", strip=True)).strip()
+        p = card.find("p")
+        body = p.get_text(" ", strip=True) if p else ""
+
         out.append(
             {
-                "title": r.get("title", ""),
+                "title": title,
                 "href": href,
-                "body": r.get("body") or r.get("snippet") or "",
+                "body": body,
                 "date": None,
                 "image": None,
-                "engine": "Web Index (Free)",
+                "engine": "Yahoo! Japan Search",
             }
         )
+        if len(out) >= max_results:
+            break
+
+    # Fallback regex link extraction in case markup changes slightly
+    if not out:
+        for m in re.finditer(r"https?://(?:www\.)?(?:tiktok\.com|x\.com|twitter\.com)/[^\"'<>\s]+", html):
+            href = unquote(m.group(0))
+            norm_key = href.split("?")[0].rstrip("/").lower()
+            if norm_key in seen:
+                continue
+            seen.add(norm_key)
+            out.append(
+                {
+                    "title": "",
+                    "href": href,
+                    "body": "",
+                    "date": None,
+                    "image": None,
+                    "engine": "Yahoo! Japan Search",
+                }
+            )
+            if len(out) >= max_results:
+                break
+
     return out
 
 
 async def web_search(
     query: str,
     settings: AppSettings,
-    max_results: int = 8,
+    max_results: int = 10,
     include_domains: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Unified resilient search: Serper -> Tavily -> Free DDGS."""
+    """Unified resilient search: Serper -> Tavily -> Yahoo! Japan Web Search (Free)."""
     if settings.serper_api_key.strip():
         try:
             res = await _search_serper(query, max_results, settings.serper_api_key.strip())
@@ -109,12 +171,7 @@ async def web_search(
             pass
 
     try:
-        async with _DDGS_LOCK:
-            res = await asyncio.wait_for(
-                asyncio.to_thread(_search_ddgs_sync, query, max_results),
-                timeout=14.0,
-            )
-            await asyncio.sleep(0.35)
+        res = await search_yahoo_japan_web(query, max_results=max_results)
         return res, None
     except Exception as exc:
-        return [], f"Free web index tạm giới hạn ({type(exc).__name__}). Gợi ý: gắn Serper/Tavily key miễn phí trong Settings để quét sâu TikTok & X."
+        return [], f"Lỗi kết nối Yahoo! Japan Search ({type(exc).__name__})"

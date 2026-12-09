@@ -2,13 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
+from datetime import datetime, timezone
+from typing import Any
 
 import httpx
 from bs4 import BeautifulSoup
 
 from ..models import AppSettings, QueryItem, SourceItem
-from .web_search import web_search
+from .web_search import DEFAULT_HEADERS, web_search
+
+_RT_SEM = asyncio.Semaphore(3)
 
 
 def _make_id(url: str) -> str:
@@ -34,33 +39,134 @@ def _normalize_x_url(raw_url: str) -> tuple[str, str | None, str | None] | None:
     return None
 
 
-async def _enrich_x_oembed(client: httpx.AsyncClient, item: SourceItem) -> None:
-    try:
-        resp = await client.get(
-            "https://publish.twitter.com/oembed",
-            params={"url": item.url, "omit_script": "true", "dnt": "true"},
-            timeout=5.0,
+def _clean_realtime_text(raw: str) -> str:
+    if not raw:
+        return ""
+    txt = raw.replace("\tSTART\t", "").replace("\tEND\t", "")
+    txt = re.sub(r"\s+", " ", txt).strip()
+    return txt
+
+
+def _compact_x_query(query: str) -> str:
+    # Remove YouTube-only modifiers that narrow X/Twitter realtime search too much
+    noise = {"4k", "b-roll", "broll", "footage", "news", "映像", "ニュース", "街並み"}
+    parts = [w for w in query.split() if w.lower() not in noise]
+    chosen = parts[:3] if parts else query.split()[:3]
+    return " ".join(chosen)
+
+
+async def _scan_yahoo_realtime_x(q: QueryItem, per_query: int) -> list[SourceItem]:
+    """Fetch live Japanese X/Twitter posts via Yahoo! Japan Realtime Search (__NEXT_DATA__)."""
+    compact_q = _compact_x_query(q.query)
+    if not compact_q:
+        return []
+
+    async with _RT_SEM:
+        async with httpx.AsyncClient(timeout=14.0, follow_redirects=True, headers=DEFAULT_HEADERS) as client:
+            resp = await client.get(
+                "https://search.yahoo.co.jp/realtime/search",
+                params={"p": compact_q},
+            )
+            resp.raise_for_status()
+            html = resp.text
+
+    soup = BeautifulSoup(html, "html.parser")
+    nd = soup.find("script", id="__NEXT_DATA__")
+    if not nd or not nd.string:
+        return []
+
+    data = json.loads(nd.string)
+    page_data = data.get("props", {}).get("pageProps", {}).get("pageData", {})
+    entries = page_data.get("timeline", {}).get("entry", []) if isinstance(page_data, dict) else []
+    if not entries:
+        return []
+
+    # Score & rank entries so video/image posts and higher-engagement posts come first
+    def entry_priority(e: dict[str, Any]) -> tuple[int, int, int]:
+        media = e.get("media") or []
+        has_video = any(str(m.get("type", "")).lower() in ("video", "animated_gif", "movie") for m in media if isinstance(m, dict))
+        has_media = len(media) > 0
+        eng = int(e.get("likesCount") or 0) + int(e.get("rtCount") or 0) * 2
+        return (2 if has_video else (1 if has_media else 0), eng, len(str(e.get("displayTextBody") or "")))
+
+    ranked_entries = sorted(entries, key=entry_priority, reverse=True)
+
+    out: list[SourceItem] = []
+    seen: set[str] = set()
+    for e in ranked_entries:
+        norm = _normalize_x_url(str(e.get("url") or ""))
+        if not norm:
+            continue
+        clean_url, handle, _ = norm
+        if clean_url in seen:
+            continue
+        seen.add(clean_url)
+
+        body = _clean_realtime_text(str(e.get("displayTextBody") or e.get("displayText") or ""))
+        if not body:
+            continue
+
+        name = str(e.get("name") or "").strip()
+        author = f"{name} ({handle})" if (name and handle) else (name or handle)
+
+        # Extract real thumbnail from Yahoo Realtime media CDN
+        thumb = None
+        has_video = False
+        media_list = e.get("media") or []
+        for m in media_list:
+            if not isinstance(m, dict):
+                continue
+            mtype = str(m.get("type") or "").lower()
+            if mtype in ("video", "animated_gif", "movie"):
+                has_video = True
+            item_obj = m.get("item") if isinstance(m.get("item"), dict) else {}
+            cand = item_obj.get("thumbnailImageUrl") or item_obj.get("mediaUrl")
+            if cand and str(cand).startswith("http"):
+                thumb = str(cand)
+                break
+
+        created_ts = e.get("createdAt")
+        pub_str = None
+        if isinstance(created_ts, (int, float)) and created_ts > 0:
+            try:
+                pub_str = datetime.fromtimestamp(created_ts, tz=timezone.utc).strftime("%Y-%m-%d")
+            except Exception:
+                pass
+
+        likes = int(e.get("likesCount") or 0)
+        rts = int(e.get("rtCount") or 0)
+        eng_hint = likes + rts * 2
+
+        title = body[:115] + ("..." if len(body) > 115 else "")
+        if has_video:
+            title = f"[VIDEO] {title}"
+
+        out.append(
+            SourceItem(
+                id=_make_id(clean_url),
+                platform="x",
+                match_type=q.match_type,
+                title=title,
+                url=clean_url,
+                thumbnail=thumb,
+                author=author,
+                author_url=f"https://x.com/{handle.lstrip('@')}" if handle else None,
+                views=eng_hint if eng_hint > 0 else None,
+                views_text=f"{likes}♥ {rts}RT" if (likes or rts) else None,
+                published=pub_str,
+                snippet=body[:280],
+                match_reason=q.reason,
+                matched_query=compact_q,
+                scene_index=q.scene_index,
+                scene_text=q.scene_text,
+                is_short=has_video,
+                embed_url=f"https://twitframe.com/show?url={clean_url}",
+                source_engine="Yahoo! Realtime X (Free)",
+            )
         )
-        if resp.status_code != 200:
-            return
-        data = resp.json()
-        if data.get("author_name"):
-            handle = item.author or ""
-            item.author = f"{data['author_name']} ({handle})" if handle else data["author_name"]
-        if data.get("author_url"):
-            item.author_url = data["author_url"]
-        html = data.get("html") or ""
-        if html:
-            soup = BeautifulSoup(html, "html.parser")
-            p_tag = soup.find("p")
-            if p_tag:
-                tweet_text = p_tag.get_text(" ", strip=True)
-                if tweet_text and len(tweet_text) > 10:
-                    item.snippet = tweet_text[:280]
-                    if len(item.title) < 20 or " on X:" in item.title or " on Twitter:" in item.title:
-                        item.title = tweet_text[:115] + ("..." if len(tweet_text) > 115 else "")
-    except Exception:
-        return
+        if len(out) >= per_query:
+            break
+    return out
 
 
 async def scan_x(
@@ -74,69 +180,104 @@ async def scan_x(
 
     async def run_one(q: QueryItem) -> list[SourceItem]:
         async with sem:
-            short_q = " ".join(q.query.split()[:5])
-            search_q = f"site:x.com {short_q}"
-            rows, warn = await web_search(
-                search_q,
-                settings,
-                max_results=max(per_query * 2, 8),
-                include_domains=["x.com", "twitter.com"],
-            )
-            if warn and not warnings:
-                warnings.append(f"X (Twitter): {warn}")
-
             items: list[SourceItem] = []
             seen: set[str] = set()
-            for r in rows:
-                norm = _normalize_x_url(r.get("href", ""))
-                if not norm:
-                    continue
-                clean_url, author, status_id = norm
-                if clean_url in seen:
-                    continue
-                seen.add(clean_url)
 
-                title = (r.get("title") or "").strip()
-                title = re.sub(r"\s*/\s*X\s*$", "", title, flags=re.IGNORECASE).strip()
-                if not title:
-                    title = f"Post on X by {author}"
-
-                items.append(
-                    SourceItem(
-                        id=_make_id(clean_url),
-                        platform="x",
-                        match_type=q.match_type,
-                        title=title,
-                        url=clean_url,
-                        thumbnail=r.get("image"),
-                        author=author,
-                        author_url=f"https://x.com/{author.lstrip('@')}" if author else None,
-                        published=r.get("date"),
-                        snippet=(r.get("body") or "")[:260] or None,
-                        match_reason=q.reason,
-                        matched_query=q.query,
-                        scene_index=q.scene_index,
-                        scene_text=q.scene_text,
-                        is_short=False,
-                        embed_url=f"https://twitframe.com/show?url={clean_url}",
-                        source_engine=r.get("engine", "Web Index"),
-                    )
+            # 1. If user explicitly configured Serper/Tavily, run those first
+            if settings.serper_api_key.strip() or settings.tavily_api_key.strip():
+                short_q = _compact_x_query(q.query)
+                rows, _ = await web_search(
+                    f"site:x.com {short_q}",
+                    settings,
+                    max_results=max(per_query * 2, 8),
+                    include_domains=["x.com", "twitter.com"],
                 )
-                if len(items) >= per_query:
-                    break
+                for r in rows:
+                    norm = _normalize_x_url(r.get("href", ""))
+                    if not norm:
+                        continue
+                    clean_url, author, _ = norm
+                    if clean_url in seen:
+                        continue
+                    seen.add(clean_url)
+                    title = re.sub(r"\s*/\s*X\s*$", "", (r.get("title") or "").strip(), flags=re.IGNORECASE)
+                    items.append(
+                        SourceItem(
+                            id=_make_id(clean_url),
+                            platform="x",
+                            match_type=q.match_type,
+                            title=title or f"Post on X by {author}",
+                            url=clean_url,
+                            thumbnail=r.get("image"),
+                            author=author,
+                            author_url=f"https://x.com/{author.lstrip('@')}" if author else None,
+                            published=r.get("date"),
+                            snippet=(r.get("body") or "")[:260] or None,
+                            match_reason=q.reason,
+                            matched_query=short_q,
+                            scene_index=q.scene_index,
+                            scene_text=q.scene_text,
+                            embed_url=f"https://twitframe.com/show?url={clean_url}",
+                            source_engine=r.get("engine", "Search API"),
+                        )
+                    )
+                    if len(items) >= per_query:
+                        return items
+
+            # 2. Primary Free Engine: Yahoo! Japan Realtime Search (live X posts + media thumbnails!)
+            try:
+                rt_items = await _scan_yahoo_realtime_x(q, per_query=per_query)
+                for it in rt_items:
+                    if it.url not in seen:
+                        seen.add(it.url)
+                        items.append(it)
+            except Exception as exc:
+                if not warnings:
+                    warnings.append(f"X Realtime tạm lỗi ({type(exc).__name__}), đã chuyển sang Yahoo! Web.")
+
+            # 3. Supplement with Yahoo! Japan Web Search (site:x.com) if still below quota
+            if len(items) < per_query:
+                short_q = _compact_x_query(q.query)
+                rows, warn = await web_search(f"site:x.com {short_q}", settings, max_results=per_query * 2)
+                if warn and not items and not warnings:
+                    warnings.append(f"X (Twitter): {warn}")
+                for r in rows:
+                    norm = _normalize_x_url(r.get("href", ""))
+                    if not norm:
+                        continue
+                    clean_url, author, _ = norm
+                    if clean_url in seen:
+                        continue
+                    seen.add(clean_url)
+                    title = re.sub(r"\s*/\s*X\s*$", "", (r.get("title") or "").strip(), flags=re.IGNORECASE)
+                    items.append(
+                        SourceItem(
+                            id=_make_id(clean_url),
+                            platform="x",
+                            match_type=q.match_type,
+                            title=title or f"Post on X by {author}",
+                            url=clean_url,
+                            thumbnail=r.get("image"),
+                            author=author,
+                            author_url=f"https://x.com/{author.lstrip('@')}" if author else None,
+                            published=r.get("date"),
+                            snippet=(r.get("body") or "")[:260] or None,
+                            match_reason=q.reason,
+                            matched_query=short_q,
+                            scene_index=q.scene_index,
+                            scene_text=q.scene_text,
+                            embed_url=f"https://twitframe.com/show?url={clean_url}",
+                            source_engine=r.get("engine", "Yahoo! Japan Search"),
+                        )
+                    )
+                    if len(items) >= per_query:
+                        break
+
             return items
 
     batches = await asyncio.gather(*(run_one(q) for q in queries), return_exceptions=True)
     for b in batches:
         if isinstance(b, list):
             results.extend(b)
-
-    # Enrich up to 12 X posts via official publish.twitter.com oEmbed API
-    to_enrich = results[:12]
-    if to_enrich:
-        async with httpx.AsyncClient(
-            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-        ) as client:
-            await asyncio.gather(*(_enrich_x_oembed(client, it) for it in to_enrich), return_exceptions=True)
 
     return results, warnings
