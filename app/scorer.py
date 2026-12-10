@@ -117,21 +117,37 @@ def score_and_deduplicate(
         q_overlap = len(query_toks & target_toks) / max(len(query_toks), 1)
         s_overlap = len(scene_toks & target_toks) / max(len(scene_toks), 1)
 
-        # Direct closeness against the article's extracted Japanese core keywords!
+        # Direct closeness against BOTH global story backbone AND beat-specific core keywords!
         core_kws = item.core_keywords or []
+        global_kws = item.global_keywords or core_kws
         core_hits = 0
         if core_kws:
             for kw in core_kws:
                 if kw and (kw.lower() in target_text.lower() or (_tokenize(kw) & target_toks)):
                     core_hits += 1
+        global_hits = 0
+        main_subject_hit = False
+        if global_kws:
+            for idx_g, kw in enumerate(global_kws):
+                if kw and (kw.lower() in target_text.lower() or (_tokenize(kw) & target_toks)):
+                    global_hits += 1
+                    if idx_g == 0:
+                        main_subject_hit = True
+
         core_ratio = core_hits / max(len(core_kws), 1) if core_kws else q_overlap
+        global_ratio = global_hits / max(len(global_kws), 1) if global_kws else core_ratio
 
-        base = 42 if item.match_type == "direct" else 40
-        score = base + int(core_ratio * 34) + int(q_overlap * 24) + int(s_overlap * 8)
+        base = 40 if item.match_type == "direct" else 38
+        score = base + int(global_ratio * 24) + int(core_ratio * 22) + int(q_overlap * 18) + int(s_overlap * 6)
 
-        # Strictly penalize off-topic drift on direct matches
-        if item.match_type == "direct" and core_kws and core_hits == 0:
-            score -= 20
+        if main_subject_hit:
+            score += 10
+
+        # Strictly penalize off-story drift on direct matches
+        if item.match_type == "direct" and global_kws and global_hits == 0:
+            score -= 24
+        elif item.match_type == "direct" and core_kws and core_hits == 0:
+            score -= 16
         elif q_overlap == 0 and s_overlap == 0:
             score -= 14
 

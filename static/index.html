@@ -78,23 +78,24 @@
     <section class="composer-card">
       <div class="composer-header">
         <div>
-          <h1>Dán bài tin tức Nhật Bản bạn viết vào đây</h1>
-          <p class="muted">Tool tự tách từng đoạn tin, dịch ý sang <strong>từ khóa tiếng Nhật (日本語)</strong> chuẩn bản tin, tìm <strong>clip thời sự gốc Nhật</strong> và <strong>B-roll thuần Nhật thay thế tương đương</strong>.</p>
+          <h1>Dán FULL nội dung bài tin tức Nhật Bản của bạn</h1>
+          <p class="muted">Tool sẽ <strong>đọc hiểu trọn bộ toàn bài</strong> để nắm chủ thể &amp; sự kiện trung tâm (kể cả khi các đoạn sau chỉ ghi "công ty này", "người đó"), tự rút từ khóa tiếng Nhật chuẩn rồi mới quét source phù hợp nhất.</p>
         </div>
         <div class="sample-chips">
-          <span class="sample-label">Tin mẫu Nhật:</span>
-          <button class="chip-sample" data-sample="sukiya_scandal">Vụ chuột trong súp miso Sukiya</button>
+          <span class="sample-label">Tin mẫu dài:</span>
+          <button class="chip-sample" data-sample="sukiya_scandal">Vụ chuột súp miso Sukiya (4 đoạn)</button>
           <button class="chip-sample" data-sample="kyoto_overtourism">Quá tải du lịch Kyoto &amp; Yên yếu</button>
-          <button class="chip-sample" data-sample="jp_inflation">Giá gạo &amp; siêu thị Nhật tăng giá</button>
+          <button class="chip-sample" data-sample="jp_inflation">Bão giá gạo &amp; siêu thị Nhật</button>
         </div>
       </div>
 
       <textarea
         id="contentInput"
         class="content-textarea"
-        rows="5"
-        placeholder="Dán nguyên bài tin tức của bạn (tiếng Việt viết về Nhật Bản hoặc tiếng Nhật đều được, mỗi đoạn xuống dòng). Ví dụ: 'Giá gạo tại các siêu thị Nhật Bản liên tục lập đỉnh mới khiến nhiều gia đình phải thắt chặt chi tiêu...'"
+        rows="7"
+        placeholder="Dán nguyên toàn bộ bài tin tức bạn viết vào đây (hỗ trợ bài dài tới 20.000 ký tự, tiếng Việt hoặc tiếng Nhật). Tool sẽ đọc hiểu toàn bài, giữ chặt chủ thể chính xuyên suốt tất cả các đoạn rồi mới tìm kiếm source..."
       ></textarea>
+      <div id="articleCounter" class="article-counter">0 ký tự · 0 đoạn tin</div>
 
       <div class="composer-controls">
         <div class="control-group">
@@ -176,7 +177,7 @@
       <div class="strategy-card">
         <div class="strategy-header">
           <div class="strategy-title-row">
-            <h2>Bước 1: Nội dung đã đọc &amp; Bộ từ khóa cận chủ đề</h2>
+            <h2>📖 Bản đọc hiểu toàn bài tin &amp; Bộ từ khóa neo theo mạch truyện</h2>
             <span id="metaSummary" class="meta-summary"></span>
           </div>
           <div class="strategy-actions">
@@ -184,6 +185,7 @@
             <button id="btnRescanCustom" class="btn btn-primary btn-sm hidden">🔍 Bước 2: Tìm source theo bộ từ khóa này</button>
           </div>
         </div>
+        <div id="understandingBox" class="understanding-box hidden"></div>
         <div id="scenePlanBody" class="scene-plan-body"></div>
       </div>
 

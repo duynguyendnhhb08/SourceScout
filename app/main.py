@@ -144,7 +144,7 @@ async def update_settings_api(payload: dict[str, Any]) -> dict[str, Any]:
 @app.post("/api/analyze")
 async def analyze_api(req: SearchRequest) -> dict[str, Any]:
     settings = load_settings()
-    scenes, mode_used, warnings = await analyze_content(
+    understanding, scenes, mode_used, warnings = await analyze_content(
         content=req.content,
         settings=settings,
         include_substitutes=req.include_substitutes,
@@ -156,6 +156,7 @@ async def analyze_api(req: SearchRequest) -> dict[str, Any]:
     )
     return {
         "mode_used": mode_used,
+        "understanding": understanding.model_dump(),
         "scenes": [s.model_dump() for s in scenes],
         "warnings": warnings,
     }
@@ -166,10 +167,11 @@ async def search_api(req: SearchRequest) -> SearchResponse:
     t0 = time.perf_counter()
     settings = load_settings()
     warnings: list[str] = []
+    understanding = req.custom_understanding
 
     if req.custom_scenes:
         scenes = req.custom_scenes
-        mode_used = "Tìm theo bộ từ khóa đã duyệt"
+        mode_used = "Tìm theo Bản đọc hiểu & từ khóa đã duyệt"
     elif req.custom_queries:
         by_scene: dict[int, ScenePlan] = {}
         for q in req.custom_queries:
@@ -189,7 +191,7 @@ async def search_api(req: SearchRequest) -> SearchResponse:
         scenes = [by_scene[k] for k in sorted(by_scene.keys())]
         mode_used = "Tìm theo bộ từ khóa tùy chỉnh"
     else:
-        scenes, mode_used, an_warnings = await analyze_content(
+        understanding, scenes, mode_used, an_warnings = await analyze_content(
             content=req.content,
             settings=settings,
             include_substitutes=req.include_substitutes,
@@ -269,6 +271,7 @@ async def search_api(req: SearchRequest) -> SearchResponse:
         created_at=created_at,
         mode_used=mode_used,
         content=req.content,
+        understanding=understanding,
         scenes=scenes,
         results=ranked,
         stats=stats,

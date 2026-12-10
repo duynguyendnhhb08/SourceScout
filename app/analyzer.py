@@ -4,13 +4,14 @@ import asyncio
 import json
 import re
 import unicodedata
+from collections import Counter
 from typing import Any
 
 import httpx
 
-from .models import AppSettings, LanguageMode, QueryItem, ScenePlan
+from .models import AppSettings, ArticleUnderstanding, LanguageMode, QueryItem, ScenePlan
 
-# Exact domain term dictionary (augments neural translation with Japanese news phrasing)
+# Exact domain term dictionary (augments neural translation with sharp Japanese news phrasing)
 JP_TERM_MAP: dict[str, str] = {
     "nhật bản": "日本",
     "nhật": "日本",
@@ -39,6 +40,7 @@ JP_TERM_MAP: dict[str, str] = {
     "gion": "祇園",
     "kiyomizu": "清水寺",
     "kawaguchiko": "河口湖",
+    "tottori": "鳥取",
     "núi phú sĩ": "富士山",
     "phú sĩ": "富士山",
     "fuji": "富士山",
@@ -90,7 +92,7 @@ JP_TERM_MAP: dict[str, str] = {
     "thiếu nhân lực": "人手不足",
     "thiếu lao động": "人手不足",
     "phá sản": "倒産",
-    "đóng cửa": "閉店",
+    "đóng cửa": "一時閉店",
     "sa thải": "リストラ",
     "tăng ca": "残業",
     "công ty đen": "ブラック企業",
@@ -121,7 +123,7 @@ JP_TERM_MAP: dict[str, str] = {
     "gấu": "クマ",
     "bắt nạt": "いじめ",
     "bê bối": "不祥事",
-    "xin lỗi": "謝罪会見",
+    "xin lỗi": "謝罪",
     "biểu tình": "デモ",
 }
 
@@ -136,16 +138,23 @@ JP_STOP_TOKENS = {
     "日本最大", "最大", "余儀", "一連", "決定", "発見", "世論", "衝撃",
     "ソーシャルネットワーク", "公的", "店舗", "県内", "各地", "周辺",
     "強制", "必要", "可能", "注目", "話題", "指摘", "説明", "主張", "予定",
+    "写真", "画像", "動画", "投稿", "批判", "会社", "企業", "男性", "女性",
+    "人物", "事件", "現場", "ニュース", "情報", "内容", "事実", "調査",
+    "支店", "支社", "本社", "レストランチェーン", "チェーン店", "メディア",
+    "危機", "直面", "急速", "注文", "朝食", "昼食", "夕食", "通知", "声明",
+    "規定", "手順", "圧力", "宣言", "公表", "徹底", "顧客", "市民", "国民",
+    "利用", "営業", "運営", "組織", "社会", "国内", "地域", "地方", "当局",
+    "報道", "記事", "拡散", "議論", "反発", "要求", "継続", "拡大", "縮小",
+    "重大", "迅速", "完全", "見直し", "プロセス", "チェック", "実施", "撮影",
 }
 
-# Raw, dramatic contextual substitute B-roll bank (always anchored to the same topic/industry)
 JP_CONCEPT_BANK: list[dict[str, Any]] = [
     {
         "triggers": ["gạo", "giá gạo", "thiếu gạo", "vật giá", "tăng giá", "lạm phát", "siêu thị", "đắt đỏ", "chi tiêu", "yên", "円安", "物価高", "値上げ", "コメ", "米騒動"],
         "theme": "Bão giá, Thiếu gạo & Cơn sốc vật giá Nhật",
         "substitutes": [
-            ("スーパー 値上げ 棚が空 客の悲鳴 ニュース", "Cảnh thật kệ hàng siêu thị Nhật trống trơn / bảng giá tăng sốc kèm phản ứng bức xúc"),
-            ("半額シール 争奪戦 スーパー 節約 生活苦 ニュース", "Cảnh thực tế người Nhật săn hàng giảm giá buổi tối để minh họa áp lực chi tiêu"),
+            ("スーパー 値上げ 棚が空 客の悲鳴 ニュース", "Cảnh thật kệ siêu thị Nhật trống trơn / bảng giá tăng sốc kèm phản ứng bức xúc"),
+            ("半額シール 争奪戦 スーパー 節約 生活苦 ニュース", "Cảnh thực tế người Nhật săn hàng giảm giá buổi tối minh họa áp lực chi tiêu"),
             ("円安 急落 為替 衝撃 ニュース 日本経済", "Cảnh bảng tỷ giá đồng Yên lao dốc trên bản tin kinh tế Nhật"),
         ],
     },
@@ -153,7 +162,7 @@ JP_CONCEPT_BANK: list[dict[str, Any]] = [
         "triggers": ["du lịch", "du khách", "quá tải", "khách nước ngoài", "inbound", "overtourism", "kyoto", "phú sĩ", "gion", "chặn", "hàng rào", "インバウンド", "オーバーツーリズム", "観光客", "迷惑"],
         "theme": "Quá tải du lịch & Khách gây rối tại Nhật",
         "substitutes": [
-            ("京都 市バス 乗れない 大混雑 住民の怒り ニュース", "Cảnh thật người dân Kyoto không chen nổi lên xe buýt, bức xúc trước dòng du khách quá tải"),
+            ("京都 市バス 乗れない 大混雑 住民の怒り ニュース", "Cảnh thật người dân Kyoto không chen nổi lên xe buýt, bức xúc trước dòng du khách"),
             ("富士山 撮影スポット 危険横断 迷惑 外国人 激撮", "Cảnh thật du khách băng qua đường nguy hiểm/trèo rào chụp ảnh núi Phú Sĩ"),
             ("外国人観光客 トラブル マナー違反 現場 ニュース", "Clip thật xung đột/nhắc nhở du khách thiếu ý thức ngoài hiện trường tại Nhật"),
         ],
@@ -246,140 +255,197 @@ def _has_japanese(text: str) -> bool:
     return bool(re.search(r"[\u3040-\u30ff\u4e00-\u9faf]", text or ""))
 
 
-def split_into_scenes(content: str, split_scenes: bool = True, max_scenes: int = 5) -> list[str]:
+def split_full_article_into_beats(content: str, split_scenes: bool = True, max_beats: int = 6) -> list[str]:
+    """Read a FULL news article (even 10+ paragraphs) and segment into coherent narrative beats without truncating."""
     text = content.strip()
     if not text:
         return []
-    if not split_scenes or len(text) < 95:
+    if not split_scenes or len(text) < 110:
         return [re.sub(r"\s+", " ", text)]
 
-    raw_chunks = re.split(
+    raw_paras = re.split(
         r"\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)]|đoạn\s*\d+|cảnh\s*\d+|scene\s*\d+))",
         text,
         flags=re.IGNORECASE,
     )
-    chunks = [
+    paras = [
         re.sub(r"^\s*(?:[-*•]|\d+[.)]|(?:đoạn|cảnh|scene)\s*\d+[:.\-]?)\s*", "", c, flags=re.IGNORECASE).strip()
-        for c in raw_chunks
+        for c in raw_paras
     ]
-    chunks = [re.sub(r"\s+", " ", c) for c in chunks if len(c.strip()) >= 8]
+    paras = [re.sub(r"\s+", " ", c) for c in paras if len(c.strip()) >= 10]
 
-    if len(chunks) <= 1 and len(text) > 170:
+    # Single-newline multi-paragraph paste
+    if len(paras) <= 1 and "\n" in text:
+        lines = [re.sub(r"\s+", " ", ln).strip() for ln in text.splitlines() if len(ln.strip()) >= 15]
+        if len(lines) > 1:
+            paras = lines
+
+    # Long single block -> group sentences cleanly
+    if len(paras) <= 1 and len(text) > 220:
         sentences = [s.strip() for s in re.split(r"(?<=[.!?。！？])\s*", text) if len(s.strip()) >= 10]
         if len(sentences) > 1:
-            chunks = []
+            paras = []
             buf = ""
             for s in sentences:
-                if buf and len(buf) + len(s) > 165:
-                    chunks.append(buf.strip())
+                if buf and len(buf) + len(s) > 240:
+                    paras.append(buf.strip())
                     buf = s
                 else:
                     buf = (buf + " " + s).strip()
             if buf:
-                chunks.append(buf.strip())
+                paras.append(buf.strip())
 
-    if not chunks:
+    if not paras:
         return [re.sub(r"\s+", " ", text)]
 
-    if len(chunks) > max_scenes:
-        merged = chunks[: max_scenes - 1]
-        merged.append(" ".join(chunks[max_scenes - 1 :]))
-        return merged
-    return chunks
+    # If article has more than max_beats paragraphs, evenly group adjacent paragraphs into coherent beats
+    if len(paras) > max_beats:
+        grouped: list[str] = []
+        n = len(paras)
+        for i in range(max_beats):
+            start = (i * n) // max_beats
+            end = ((i + 1) * n) // max_beats
+            chunk = " ".join(paras[start:end]).strip()
+            if chunk:
+                grouped.append(chunk)
+        return grouped
+    return paras
 
 
-async def _translate_to_japanese(text: str) -> str:
-    """Fast, zero-key neural translation of Vietnamese/English news into natural Japanese."""
+async def _translate_chunk_ja(client: httpx.AsyncClient, text: str) -> str:
     if not text.strip() or _has_japanese(text):
         return text.strip()
     try:
-        async with httpx.AsyncClient(timeout=6.5) as client:
-            resp = await client.get(
-                "https://translate.googleapis.com/translate_a/single",
-                params={"client": "gtx", "sl": "auto", "tl": "ja", "dt": "t", "q": text[:700]},
-            )
-            if resp.status_code == 200:
-                data = resp.json()
-                translated = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0])
-                if translated.strip():
-                    return translated.strip()
+        resp = await client.get(
+            "https://translate.googleapis.com/translate_a/single",
+            params={"client": "gtx", "sl": "auto", "tl": "ja", "dt": "t", "q": text[:1600]},
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            translated = "".join(seg[0] for seg in (data[0] or []) if seg and seg[0])
+            if translated.strip():
+                return translated.strip()
     except Exception:
         pass
     return ""
 
 
-def _extract_jp_terms_from_source(scene_text: str) -> list[str]:
-    low = scene_text.lower()
-    asc = _strip_accents(low)
-    matches: list[tuple[int, int, str]] = []
+async def _translate_all_beats_ja(beats: list[str]) -> list[str]:
+    """Translate ALL beats of the full article concurrently without losing any text."""
+    async with httpx.AsyncClient(timeout=9.0) as client:
+        return list(await asyncio.gather(*(_translate_chunk_ja(client, b) for b in beats)))
 
+
+def _extract_dict_terms(text: str) -> list[str]:
+    """Match Vietnamese/English terms with strict word boundaries & diacritic accuracy (no 'tẩy chay' -> 'cháy'!)."""
+    low = text.lower()
+    matches: list[tuple[int, int, str]] = []
     for key in sorted(JP_TERM_MAP.keys(), key=len, reverse=True):
         val = JP_TERM_MAP[key]
-        k_asc = _strip_accents(key)
-        pos = -1
-        if len(key) <= 3 and key.isascii():
-            m = re.search(rf"\b{re.escape(key)}\b", low)
-            if m:
-                pos = m.start()
-        else:
-            pos = low.find(key)
-            if pos == -1:
-                pos = asc.find(k_asc)
-        if pos != -1:
-            matches.append((pos, -len(key), val))
-
+        # Strict word-boundary match preserving Vietnamese diacritics!
+        m = re.search(rf"(?<![\wÀ-ỹ]){re.escape(key)}(?![\wÀ-ỹ])", low)
+        if m:
+            matches.append((m.start(), -len(key), val))
     matches.sort(key=lambda x: (x[0], x[1]))
-    found: list[str] = []
+    out: list[str] = []
     seen: set[str] = set()
     for _, _, val in matches:
         if val != "日本" and val not in seen:
             seen.add(val)
-            found.append(val)
-    return found[:6]
+            out.append(val)
+    return out
 
 
-def _extract_keywords_from_ja(ja_text: str, dict_terms: list[str]) -> list[str]:
-    """Read translated Japanese news text and extract the sharpest concrete topic keywords in order."""
+def _extract_ja_tokens(ja_text: str) -> list[tuple[int, int, str]]:
+    """Return list of (priority_tier, pos, token) from Japanese text."""
     if not ja_text:
-        return dict_terms[:6]
+        return []
+    out: list[tuple[int, int, str]] = []
 
-    candidates: list[tuple[int, int, str]] = []  # (priority_tier, pos, token)
-
-    # Tier 0: Exact quoted names/terms in 「...」 or 『...』 (e.g. 「すき家」, 「青切符」)
-    for m in re.finditer(r"[「『]([^」』]{2,18})[」』]", ja_text):
+    # Tier 0: Quoted proper names / brands / key concepts in 「...」 or 『...』
+    for m in re.finditer(r"[「『]([^」』]{2,16})[」』]", ja_text):
         tok = m.group(1).strip()
         if tok and tok not in JP_STOP_TOKENS:
-            candidates.append((0, m.start(), tok))
+            out.append((0, m.start(), tok))
 
-    # Tier 1: High-value dictionary matches that also appear in or match the article
-    for idx, dt in enumerate(dict_terms):
-        pos = ja_text.find(dt)
-        candidates.append((1, pos if pos >= 0 else 500 + idx, dt))
-
-    # Tier 2: Concrete Kanji compounds, Katakana terms, mixed brand+kanji, and numbers+units
-    pattern = r"(?:[0-9０-９,]+(?:円|万円|億円|kg|キロ|人|割|%|％)|[\u30a0-\u30ffー]{2,}|[\u4e00-\u9faf]{2,}|[A-Za-z]{2,}[0-9]*)"
+    # Tier 1: Concrete Katakana words, Kanji compounds, numbers+units, Latin acronyms
+    pattern = r"(?:[0-9０-９,]+(?:円|万円|億円|店舗|軒|kg|キロ|人|割|%|％)|[\u30a0-\u30ffー]{2,}|[\u4e00-\u9faf]{2,}|[A-Za-z]{2,}[0-9]*)"
     for m in re.finditer(pattern, ja_text):
         tok = m.group(0).strip()
-        if len(tok) < 2 or tok in JP_STOP_TOKENS:
+        if len(tok) < 2 or len(tok) > 10 or tok in JP_STOP_TOKENS:
             continue
-        # Trim trailing generic suffix like 的 / 化 if overly long
-        if len(tok) > 10:
-            continue
-        candidates.append((2, m.start(), tok))
+        # Normalize suffixes like 鳥取県支店 -> 鳥取県
+        tok = re.sub(r"(?:支店|店舗)$", "", tok) if len(tok) >= 4 else tok
+        if len(tok) >= 2 and tok not in JP_STOP_TOKENS:
+            out.append((1, m.start(), tok))
+    return out
 
-    # Order primarily by position in sentence (preserving headline subject first), breaking ties by tier
-    candidates.sort(key=lambda x: (x[0] if x[0] == 0 else 1, x[1], x[0]))
 
+def _extract_global_story_keywords(full_text: str, beats_ja: list[str]) -> list[str]:
+    """Read the ENTIRE article across all paragraphs and rank the true global story backbone keywords."""
+    scores: Counter[str] = Counter()
+    first_pos: dict[str, int] = {}
+
+    # 1. Exact quoted proper names/brands in 「...」 or 『...』 get HUGE subject boost
+    # 2. Dictionary terms (places, brands, specific incidents) across whole article
+    dict_all = _extract_dict_terms(full_text)
+    for idx, dt in enumerate(dict_all[:10]):
+        scores[dt] += 14 if idx == 0 else (10 if idx < 3 else 6)
+        first_pos.setdefault(dt, idx * 8)
+
+    # 3. Japanese content nouns across ALL translated beats (Katakana objects like ネズミ & Kanji compounds like 味噌汁/一時閉店)
+    beat_presence: Counter[str] = Counter()
+    offset = 0
+    for b_idx, b_ja in enumerate(beats_ja):
+        seen_in_beat: set[str] = set()
+        for tier, pos, tok in _extract_ja_tokens(b_ja):
+            is_katakana = bool(re.fullmatch(r"[\u30a0-\u30ffー]{2,}", tok))
+            weight = 18 if tier == 0 else (7 if is_katakana else 4)
+            if b_idx == 0:
+                weight += 5
+            elif b_idx == 1:
+                weight += 3  # Beat 2 often introduces the concrete shocking object (e.g. 味噌汁, ネズミ)
+            scores[tok] += weight
+            first_pos.setdefault(tok, offset + pos)
+            if tok not in seen_in_beat:
+                seen_in_beat.add(tok)
+                beat_presence[tok] += 1
+        offset += len(b_ja) + 50
+
+    for tok, b_cnt in beat_presence.items():
+        if b_cnt >= 2:
+            scores[tok] += b_cnt * 6
+
+    ranked = sorted(scores.keys(), key=lambda t: (-scores[t], first_pos.get(t, 99999)))
     final: list[str] = []
-    for _, _, tok in candidates:
-        # Skip duplicates or substrings already covered by a more specific kept term
+    for tok in ranked:
         if any(tok == ex or (len(tok) >= 2 and tok in ex) for ex in final):
             continue
-        # If new token cleanly supersedes a shorter already-added substring, keep both only if distinct
         final.append(tok)
-        if len(final) >= 7:
+        if len(final) >= 6:
             break
     return final
+
+
+def _extract_beat_specific_keywords(beat_text: str, beat_ja: str, global_kws: list[str]) -> list[str]:
+    """Extract keywords specific to THIS beat while preserving alignment with the full article."""
+    dict_terms = _extract_dict_terms(beat_text)
+    cands: list[tuple[int, int, str]] = []
+    for idx, dt in enumerate(dict_terms):
+        pos = beat_ja.find(dt)
+        cands.append((0, pos if pos >= 0 else 400 + idx, dt))
+    for tier, pos, tok in _extract_ja_tokens(beat_ja):
+        cands.append((tier, pos, tok))
+    cands.sort(key=lambda x: (0 if x[0] == 0 else 1, x[1]))
+
+    beat_kws: list[str] = []
+    for _, _, tok in cands:
+        if any(tok == ex or (len(tok) >= 2 and tok in ex) for ex in beat_kws):
+            continue
+        beat_kws.append(tok)
+        if len(beat_kws) >= 6:
+            break
+    return beat_kws
 
 
 def _dedupe_words(text: str, max_words: int = 6) -> str:
@@ -395,160 +461,183 @@ def _dedupe_words(text: str, max_words: int = 6) -> str:
     return " ".join(out)
 
 
-async def _smart_read_and_plan_scene(
-    scene_index: int,
-    scene_text: str,
+def _match_concepts(full_text_blob: str) -> list[tuple[int, dict[str, Any]]]:
+    low = full_text_blob.lower()
+    matched: list[tuple[int, dict[str, Any]]] = []
+    for concept in JP_CONCEPT_BANK:
+        hits = 0
+        for trig in concept["triggers"]:
+            t_low = trig.lower()
+            if _has_japanese(t_low):
+                if t_low in low:
+                    hits += 3
+            else:
+                if re.search(rf"(?<![\wÀ-ỹ]){re.escape(t_low)}(?![\wÀ-ỹ])", low):
+                    hits += 3 if len(t_low) >= 4 else 2
+        if hits > 0:
+            matched.append((hits, concept))
+    matched.sort(key=lambda x: x[0], reverse=True)
+    return matched
+
+
+async def _holistic_smart_analyze(
+    content: str,
+    beats: list[str],
     include_substitutes: bool,
     language_mode: LanguageMode,
     japan_only: bool,
     prefer_jp_news: bool,
     raw_shock_mode: bool,
-) -> ScenePlan:
-    # STEP 1: Read content & translate into natural Japanese so we capture EVERY exact noun/event
-    translated_ja = await _translate_to_japanese(scene_text)
-    dict_terms = _extract_jp_terms_from_source(scene_text)
-    extracted_kw = _extract_keywords_from_ja(translated_ja, dict_terms)
+) -> tuple[ArticleUnderstanding, list[ScenePlan]]:
+    # 1. Read & translate the ENTIRE article across all beats in parallel
+    beats_ja = await _translate_all_beats_ja(beats)
+    full_ja = " ".join(beats_ja)
 
-    # Match domain concepts (for contextual substitutes & theme label)
-    lower_text = f"{scene_text} {translated_ja}".lower()
-    ascii_text = _strip_accents(lower_text)
-    matched_concepts: list[tuple[int, dict[str, Any]]] = []
-    for concept in JP_CONCEPT_BANK:
-        hits = 0
-        for trig in concept["triggers"]:
-            t_low = trig.lower()
-            t_asc = _strip_accents(t_low)
-            if len(t_low) <= 2 and t_low.isascii():
-                if re.search(rf"\b{re.escape(t_low)}\b", lower_text):
-                    hits += 2
-            else:
-                if t_low in lower_text or (t_asc.isascii() and t_asc in ascii_text):
-                    hits += 3 if len(t_low) >= 4 else 2
-        if hits > 0:
-            matched_concepts.append((hits, concept))
-    matched_concepts.sort(key=lambda x: x[0], reverse=True)
+    # 2. Extract GLOBAL story backbone keywords from the WHOLE article
+    global_kws = _extract_global_story_keywords(content, beats_ja)
+    main_subject = global_kws[0] if global_kws else ""
+    global_anchor_2 = " ".join(global_kws[:2]) if len(global_kws) >= 2 else main_subject
 
-    direct_queries: list[QueryItem] = []
-    substitute_queries: list[QueryItem] = []
-    seen_q: set[str] = set()
-
-    def add_q(target: list[QueryItem], q: str, mtype: str, reason: str, lang: str) -> None:
-        qn = _dedupe_words(re.sub(r"\s+", " ", q).strip(), max_words=6)
-        if len(qn) < 2 or qn.lower() in seen_q:
-            return
-        seen_q.add(qn.lower())
-        target.append(
-            QueryItem(
-                query=qn,
-                match_type=mtype,  # type: ignore[arg-type]
-                reason=reason,
-                language=lang,
-                scene_index=scene_index,
-                scene_text=scene_text,
-                core_keywords=extracted_kw[:6],
-            )
-        )
-
-    # STEP 2: Generate LASER-CLOSE Direct Queries built strictly from the extracted keywords of THIS content!
-    if extracted_kw:
-        top4 = " ".join(extracted_kw[:4])
-        top3 = " ".join(extracted_kw[:3])
-        top2 = " ".join(extracted_kw[:2])
-
-        # Query 1: Ultra-close exact event keywords + news
-        q1_suffix = "ニュース" if prefer_jp_news else ""
-        add_q(
-            direct_queries,
-            f"{top4} {q1_suffix}".strip(),
-            "direct",
-            f"Bám sát nguyên văn từ khóa cốt lõi rút ra từ nội dung: {' · '.join(extracted_kw[:4])}",
-            "ja",
-        )
-
-        # Query 2: Raw/Shock eyewitness angle on the EXACT same top 3 keywords
-        if raw_shock_mode:
-            add_q(
-                direct_queries,
-                f"{top3} 衝撃 現場 ニュース",
-                "direct",
-                f"Tìm clip hiện trường thật / khoảnh khắc gây sốc cho đúng vụ việc: {top3}",
-                "ja",
-            )
-        else:
-            add_q(
-                direct_queries,
-                f"{top3} 映像 ニュース",
-                "direct",
-                f"Tìm clip thời sự gốc Nhật bám sát chủ đề: {top3}",
-                "ja",
-            )
-
-        # Query 3: Tighter 2-3 keyword query (critical for X Realtime & TikTok where 5-word queries can be too narrow!)
-        if len(extracted_kw) >= 2:
-            tail = extracted_kw[3] if len(extracted_kw) >= 4 else ("炎上" if raw_shock_mode else "実態")
-            add_q(
-                direct_queries,
-                f"{top2} {tail}",
-                "direct",
-                f"Truy vấn gọn ({top2} {tail}) để kéo tối đa clip thật & phản ứng dân mạng trên TikTok và X",
-                "ja",
-            )
-    else:
-        add_q(
-            direct_queries,
-            f"日本 {scene_text[:45]} ニュース",
-            "direct",
-            "Truy vấn trực tiếp từ nội dung bạn nhập",
-            "ja",
-        )
-
-    # STEP 3: Generate CLOSE Contextual Substitute Queries (anchored to the article's core subject!)
-    if include_substitutes:
-        anchor = " ".join(extracted_kw[:2]) if extracted_kw else "日本"
-        # First substitute: directly anchored to the article's own subject + eyewitness/reaction angle!
-        if extracted_kw:
-            add_q(
-                substitute_queries,
-                f"{anchor} 実態 現場 怒り ニュース" if raw_shock_mode else f"{anchor} 街の声 ニュース",
-                "substitute",
-                f"Cảnh thật / phản ứng bức xúc của người dân liên quan trực tiếp đến '{anchor}' để cắt xen sát mạch tin",
-                "ja",
-            )
-
-        # Next substitutes: domain-matched raw/dramatic Japanese footage
-        for _, concept in matched_concepts[:2]:
-            for sub_q, sub_reason in concept["substitutes"][:2]:
-                add_q(substitute_queries, sub_q, "substitute", sub_reason, "ja")
-
-        if len(substitute_queries) < 2:
-            add_q(
-                substitute_queries,
-                f"{anchor} 騒然 ニュース 映像",
-                "substitute",
-                f"Cảnh hiện trường thực tế tại Nhật gần với bối cảnh '{anchor}'",
-                "ja",
-            )
-
-    if extracted_kw:
-        kw_preview = " · ".join(extracted_kw[:4])
-        theme_prefix = matched_concepts[0][1]["theme"] if matched_concepts else "Chủ đề tin Nhật"
-        visual_theme = f"{theme_prefix} ({kw_preview})"
-    else:
-        visual_theme = matched_concepts[0][1]["theme"] if matched_concepts else f"Đoạn tin {scene_index + 1}"
-
-    return ScenePlan(
-        scene_index=scene_index,
-        scene_text=scene_text,
-        visual_theme=visual_theme,
-        translated_ja=translated_ja,
-        extracted_keywords=extracted_kw,
-        direct_queries=direct_queries[:3],
-        substitute_queries=substitute_queries[:3] if include_substitutes else [],
+    global_concepts = _match_concepts(f"{content} {full_ja}")
+    global_theme = global_concepts[0][1]["theme"] if global_concepts else (
+        f"Tin Nhật: {' · '.join(global_kws[:3])}" if global_kws else "Tin tức Nhật Bản"
     )
 
+    first_sentence_vi = re.split(r"(?<=[.!?])\s+", beats[0].strip())[0][:160]
+    first_sentence_ja = re.split(r"(?<=[。！？])\s*", beats_ja[0].strip())[0][:140] if beats_ja[0] else ""
 
-def _build_ai_prompt(
-    scenes: list[str],
+    understanding = ArticleUnderstanding(
+        headline_vi=first_sentence_vi,
+        headline_ja=first_sentence_ja,
+        story_summary_vi=(
+            f"Chủ thể trung tâm: {main_subject or 'Nhật Bản'} | "
+            f"Chủ đề: {global_theme} | "
+            f"Từ khóa xương sống toàn bài: {' · '.join(global_kws[:5])}"
+        ),
+        global_keywords=global_kws,
+        main_subject=main_subject,
+        detected_theme=global_theme,
+        total_chars=len(content),
+        total_beats=len(beats),
+    )
+
+    # 3. Build ScenePlans where EVERY beat inherits the Global Story Anchor (solves pronoun/coreference drift!)
+    plans: list[ScenePlan] = []
+    for idx, (b_text, b_ja) in enumerate(zip(beats, beats_ja)):
+        beat_only_kws = _extract_beat_specific_keywords(b_text, b_ja, global_kws)
+
+        # Merge Global Anchor + Beat-specific detail so paragraph 2,3,4 NEVER lose the main story!
+        anchored_kws: list[str] = []
+        for k in global_kws[:2] + beat_only_kws + global_kws[2:]:
+            if k and not any(k == ex or (len(k) >= 2 and k in ex) for ex in anchored_kws):
+                anchored_kws.append(k)
+            if len(anchored_kws) >= 6:
+                break
+
+        beat_concepts = _match_concepts(f"{b_text} {b_ja}") or global_concepts
+        direct_queries: list[QueryItem] = []
+        substitute_queries: list[QueryItem] = []
+        seen_q: set[str] = set()
+
+        def add_q(target: list[QueryItem], q: str, mtype: str, reason: str, lang: str) -> None:
+            qn = _dedupe_words(re.sub(r"\s+", " ", q).strip(), max_words=6)
+            if len(qn) < 2 or qn.lower() in seen_q:
+                return
+            seen_q.add(qn.lower())
+            target.append(
+                QueryItem(
+                    query=qn,
+                    match_type=mtype,  # type: ignore[arg-type]
+                    reason=reason,
+                    language=lang,
+                    scene_index=idx,
+                    scene_text=b_text,
+                    core_keywords=anchored_kws[:6],
+                    global_keywords=global_kws[:6],
+                )
+            )
+
+        # Beat-specific new angles (excluding the main subject already in global_anchor)
+        new_angles = [k for k in beat_only_kws if k != main_subject and k not in global_kws[:1]]
+
+        # DIRECT QUERY 1: Main Story Subject + Specific Detail of THIS beat + ニュース
+        if main_subject and new_angles:
+            q1_body = _dedupe_words(f"{main_subject} {' '.join(new_angles[:3])}", max_words=4)
+            add_q(
+                direct_queries,
+                f"{q1_body} {'ニュース' if prefer_jp_news else ''}".strip(),
+                "direct",
+                f"Neo đúng chủ thể toàn bài ({main_subject}) + chi tiết đoạn {idx + 1} ({' · '.join(new_angles[:3])})",
+                "ja",
+            )
+        elif anchored_kws:
+            add_q(
+                direct_queries,
+                f"{' '.join(anchored_kws[:4])} {'ニュース' if prefer_jp_news else ''}".strip(),
+                "direct",
+                f"Khớp sát từ khóa cốt lõi toàn bài: {' · '.join(anchored_kws[:4])}",
+                "ja",
+            )
+
+        # DIRECT QUERY 2: Shock/Real eyewitness angle anchored to Global Story + Beat detail
+        if anchored_kws:
+            q2_base = _dedupe_words(f"{global_anchor_2} {' '.join(new_angles[:1])}", max_words=3)
+            mod = "衝撃 現場 ニュース" if raw_shock_mode else "映像 ニュース"
+            add_q(
+                direct_queries,
+                f"{q2_base} {mod}",
+                "direct",
+                f"Tìm clip hiện trường thật / bản tin gây sốc đúng vụ việc: {q2_base}",
+                "ja",
+            )
+
+        # DIRECT QUERY 3: Crisp 2-3 keyword query for TikTok & X Realtime (high hit-rate, zero drift!)
+        if len(anchored_kws) >= 2:
+            q3_pair = f"{main_subject} {new_angles[0]}" if (main_subject and new_angles) else " ".join(anchored_kws[:2])
+            if len(anchored_kws) >= 3 and len(q3_pair.split()) < 3:
+                q3_pair = f"{q3_pair} {anchored_kws[2]}"
+            add_q(
+                direct_queries,
+                q3_pair,
+                "direct",
+                f"Truy vấn cô đọng bám sát chủ đề ({q3_pair}) tối ưu cho TikTok và X",
+                "ja",
+            )
+
+        # SUBSTITUTE QUERIES (contextual B-roll tightly coupled to the story's real domain)
+        if include_substitutes:
+            if global_anchor_2:
+                add_q(
+                    substitute_queries,
+                    f"{global_anchor_2} 実態 怒り ニュース" if raw_shock_mode else f"{global_anchor_2} 街の声 ニュース",
+                    "substitute",
+                    f"Cảnh thật & phản ứng dư luận Nhật xoay quanh đúng vụ việc '{global_anchor_2}'",
+                    "ja",
+                )
+            for _, concept in beat_concepts[:1]:
+                for sub_q, sub_reason in concept["substitutes"][:2]:
+                    add_q(substitute_queries, sub_q, "substitute", sub_reason, "ja")
+
+        beat_label = " · ".join((new_angles[:2] or anchored_kws[:3]))
+        theme_name = beat_concepts[0][1]["theme"] if beat_concepts else global_theme
+        plans.append(
+            ScenePlan(
+                scene_index=idx,
+                scene_text=b_text,
+                visual_theme=f"{theme_name} ({beat_label})" if beat_label else theme_name,
+                translated_ja=b_ja,
+                extracted_keywords=anchored_kws,
+                direct_queries=direct_queries[:3],
+                substitute_queries=substitute_queries[:3] if include_substitutes else [],
+            )
+        )
+
+    return understanding, plans
+
+
+def _build_holistic_ai_prompt(
+    full_content: str,
+    beats: list[str],
     include_substitutes: bool,
     language_mode: LanguageMode,
     japan_only: bool,
@@ -557,30 +646,37 @@ def _build_ai_prompt(
 ) -> str:
     shock_instr = (
         "Prioritize RAW, SHOCKING, REAL eyewitness/CCTV/dashcam/news footage (衝撃, 現場, 瞬間, 防犯カメラ, ドラレコ, 怒り, 炎上, 実態, 謝罪会見). "
-        "NEVER suggest boring 4K walking tours, scenic drones, or generic stock clips."
+        "NEVER generate boring 4K walking tours, scenic drones, or generic stock aesthetics."
         if raw_shock_mode
         else "Keep queries faithful to authentic Japanese TV news and real Japanese footage."
     )
-
-    scenes_payload = [{"scene_index": i, "scene_text": s} for i, s in enumerate(scenes)]
-    return f"""You are a senior Japanese news editor & footage researcher (YouTube, TikTok, X).
-STEP 1: Read each news paragraph deeply and translate its core meaning into crisp Japanese ('translated_ja').
-STEP 2: Extract 4-6 EXACT concrete Japanese keywords ('extracted_keywords': exact brand names, places, objects, actions, numbers, incident terms from the text).
-STEP 3: Build search queries STRICTLY anchored to those exact extracted keywords so returned sources are laser-close to the user's news article!
+    beats_payload = [{"scene_index": i, "scene_text": b} for i, b in enumerate(beats)]
+    return f"""You are a master Japanese news producer & footage researcher (YouTube, TikTok, X).
+FIRST, read the ENTIRE full news article below holistically to understand the complete story, main subject/brand/person/place, core conflict, and timeline.
+SECOND, extract the global story understanding ('understanding') including 4-6 Japanese 'global_keywords' that uniquely identify THIS exact news event.
+THIRD, for EACH narrative beat below, resolve all pronouns/references back to the full article's main subject (e.g., if beat 3 says "the company closed 2000 stores", resolve it to "すき家 2000店舗 一時閉店"!), and generate laser-close Japanese search queries!
 
 Rules:
 - {"PURE JAPAN ONLY: all footage must be from Japan (日本語)." if japan_only else ""}
 - {shock_instr}
-- Direct queries MUST contain the exact specific keywords from 'extracted_keywords' (3-5 words max, no quotes/operators).
-- {"Substitute queries (2-3) MUST be close-context Japanese raw footage/reactions directly usable as cutaways for this exact paragraph, with Vietnamese 'reason'." if include_substitutes else "Return [] for substitute_queries."}
+- EVERY direct query for EVERY beat MUST stay anchored to the full article's core event/subject (3-5 Japanese keywords max, no quotes/operators).
+- {"Substitute queries (2-3 per beat) must be close-context raw Japanese footage/reactions directly usable as cutaways for this exact story, with Vietnamese 'reason'." if include_substitutes else "Return [] for substitute_queries."}
 - Return ONLY valid JSON:
 {{
+  "understanding": {{
+    "headline_vi": "1-sentence Vietnamese headline capturing the whole article",
+    "headline_ja": "1-sentence Japanese news headline capturing the whole article",
+    "story_summary_vi": "2-sentence Vietnamese summary of the entire news story & visual angle",
+    "main_subject": "primary Japanese entity/subject (e.g. すき家 or 富士山)",
+    "detected_theme": "concise Vietnamese theme",
+    "global_keywords": ["kw1", "kw2", "kw3", "kw4", "kw5"]
+  }},
   "scenes": [
     {{
       "scene_index": 0,
       "visual_theme": "string in Vietnamese",
-      "translated_ja": "concise Japanese news summary of this beat",
-      "extracted_keywords": ["keyword1", "keyword2", "keyword3", "keyword4"],
+      "translated_ja": "concise Japanese summary of this beat WITH resolved subject",
+      "extracted_keywords": ["kw1", "kw2", "kw3", "kw4"],
       "direct_queries": [
         {{"query": "string", "reason": "string in Vietnamese", "language": "ja"}}
       ],
@@ -591,8 +687,11 @@ Rules:
   ]
 }}
 
-News beats:
-{json.dumps(scenes_payload, ensure_ascii=False)}
+FULL NEWS ARTICLE:
+{full_content[:12000]}
+
+NARRATIVE BEATS TO SOURCE:
+{json.dumps(beats_payload, ensure_ascii=False)}
 """
 
 
@@ -613,9 +712,9 @@ async def _call_gemini(prompt: str, settings: AppSettings) -> dict[str, Any]:
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"},
+        "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json"},
     }
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    async with httpx.AsyncClient(timeout=35.0) as client:
         resp = await client.post(url, params={"key": settings.gemini_api_key.strip()}, json=payload)
         resp.raise_for_status()
         data = resp.json()
@@ -634,9 +733,9 @@ async def _call_openai_compat(prompt: str, settings: AppSettings) -> dict[str, A
             {"role": "system", "content": "You return strictly valid JSON."},
             {"role": "user", "content": prompt},
         ],
-        "temperature": 0.3,
+        "temperature": 0.25,
     }
-    async with httpx.AsyncClient(timeout=35.0) as client:
+    async with httpx.AsyncClient(timeout=40.0) as client:
         resp = await client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         data = resp.json()
@@ -652,9 +751,9 @@ async def analyze_content(
     japan_only: bool = True,
     prefer_jp_news: bool = True,
     raw_shock_mode: bool = True,
-) -> tuple[list[ScenePlan], str, list[str]]:
-    """Step 1: Read content, extract core Japanese keywords, and generate topic-tight search queries."""
-    scenes_text = split_into_scenes(content, split_scenes=split_scenes, max_scenes=5)
+) -> tuple[ArticleUnderstanding, list[ScenePlan], str, list[str]]:
+    """Read the ENTIRE news article holistically, extract story backbone & per-beat anchored keywords."""
+    beats = split_full_article_into_beats(content, split_scenes=split_scenes, max_beats=6)
     warnings: list[str] = []
 
     use_ai = (
@@ -670,41 +769,50 @@ async def analyze_content(
     )
 
     if use_ai:
-        prompt = _build_ai_prompt(
-            scenes_text, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
+        prompt = _build_holistic_ai_prompt(
+            content, beats, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
         )
         try:
             if settings.ai_provider == "gemini":
                 parsed = await _call_gemini(prompt, settings)
-                mode_label = f"AI Đọc & Trích Từ Khóa ({settings.gemini_model or 'gemini-2.5-flash'})"
+                mode_label = f"AI Đọc Hiểu Toàn Bài ({settings.gemini_model or 'gemini-2.5-flash'})"
             else:
                 parsed = await _call_openai_compat(prompt, settings)
-                mode_label = f"AI Đọc & Trích Từ Khóa ({settings.openai_model or 'openai-compat'})"
+                mode_label = f"AI Đọc Hiểu Toàn Bài ({settings.openai_model or 'openai-compat'})"
+
+            u_raw = parsed.get("understanding") or {}
+            g_kws = [str(k).strip() for k in u_raw.get("global_keywords", []) if str(k).strip()][:6]
+            understanding = ArticleUnderstanding(
+                headline_vi=str(u_raw.get("headline_vi", beats[0][:140])),
+                headline_ja=str(u_raw.get("headline_ja", "")),
+                story_summary_vi=str(u_raw.get("story_summary_vi", "")),
+                global_keywords=g_kws,
+                main_subject=str(u_raw.get("main_subject", g_kws[0] if g_kws else "")),
+                detected_theme=str(u_raw.get("detected_theme", "Tin tức Nhật Bản")),
+                total_chars=len(content),
+                total_beats=len(beats),
+            )
 
             ai_scenes = parsed.get("scenes", [])
             plans: list[ScenePlan] = []
-            for idx, stext in enumerate(scenes_text):
+            for idx, btext in enumerate(beats):
                 matched = next((s for s in ai_scenes if s.get("scene_index") == idx), None)
                 if not matched and idx < len(ai_scenes):
                     matched = ai_scenes[idx]
                 if not matched:
-                    plans.append(
-                        await _smart_read_and_plan_scene(
-                            idx, stext, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
-                        )
-                    )
                     continue
 
-                ex_kws = [str(k).strip() for k in matched.get("extracted_keywords", []) if str(k).strip()][:7]
+                ex_kws = [str(k).strip() for k in matched.get("extracted_keywords", []) if str(k).strip()][:6]
                 d_qs = [
                     QueryItem(
                         query=str(q.get("query", "")).strip(),
                         match_type="direct",
-                        reason=str(q.get("reason", "Khớp trực tiếp từ khóa cốt lõi của bài tin")),
+                        reason=str(q.get("reason", "Khớp trực tiếp nội dung toàn bài")),
                         language=str(q.get("language", "ja")),
                         scene_index=idx,
-                        scene_text=stext,
-                        core_keywords=ex_kws,
+                        scene_text=btext,
+                        core_keywords=ex_kws or g_kws,
+                        global_keywords=g_kws,
                     )
                     for q in matched.get("direct_queries", [])
                     if str(q.get("query", "")).strip()
@@ -714,11 +822,12 @@ async def analyze_content(
                         QueryItem(
                             query=str(q.get("query", "")).strip(),
                             match_type="substitute",
-                            reason=str(q.get("reason", "Source thay thế cận bối cảnh")),
+                            reason=str(q.get("reason", "Source thay thế sát bối cảnh toàn bài")),
                             language=str(q.get("language", "ja")),
                             scene_index=idx,
-                            scene_text=stext,
-                            core_keywords=ex_kws,
+                            scene_text=btext,
+                            core_keywords=ex_kws or g_kws,
+                            global_keywords=g_kws,
                         )
                         for q in matched.get("substitute_queries", [])
                         if str(q.get("query", "")).strip()
@@ -729,27 +838,20 @@ async def analyze_content(
                 plans.append(
                     ScenePlan(
                         scene_index=idx,
-                        scene_text=stext,
-                        visual_theme=str(matched.get("visual_theme", f"Đoạn tin {idx + 1}")),
+                        scene_text=btext,
+                        visual_theme=str(matched.get("visual_theme", f"Diễn biến {idx + 1}")),
                         translated_ja=str(matched.get("translated_ja", "")),
-                        extracted_keywords=ex_kws,
+                        extracted_keywords=ex_kws or g_kws,
                         direct_queries=d_qs,
                         substitute_queries=s_qs,
                     )
                 )
             if plans:
-                return plans, mode_label, warnings
+                return understanding, plans, mode_label, warnings
         except Exception as exc:
-            warnings.append(f"AI fallback sang Smart Reader ({type(exc).__name__})")
+            warnings.append(f"AI fallback sang Full-Article Smart Reader ({type(exc).__name__})")
 
-    plans = list(
-        await asyncio.gather(
-            *(
-                _smart_read_and_plan_scene(
-                    i, s, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
-                )
-                for i, s in enumerate(scenes_text)
-            )
-        )
+    understanding, plans = await _holistic_smart_analyze(
+        content, beats, include_substitutes, language_mode, japan_only, prefer_jp_news, raw_shock_mode
     )
-    return plans, "Smart Reader · Tự đọc & trích từ khóa Nhật (Free)", warnings
+    return understanding, plans, "Full-Article Reader · Đọc hiểu toàn bài (Free)", warnings

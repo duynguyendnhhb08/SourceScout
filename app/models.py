@@ -17,6 +17,18 @@ class QueryItem(BaseModel):
     scene_index: int = 0
     scene_text: str = ""
     core_keywords: list[str] = Field(default_factory=list)
+    global_keywords: list[str] = Field(default_factory=list)
+
+
+class ArticleUnderstanding(BaseModel):
+    headline_vi: str = ""
+    headline_ja: str = ""
+    story_summary_vi: str = ""
+    global_keywords: list[str] = Field(default_factory=list)
+    main_subject: str = ""
+    detected_theme: str = ""
+    total_chars: int = 0
+    total_beats: int = 1
 
 
 class ScenePlan(BaseModel):
@@ -48,6 +60,7 @@ class SourceItem(BaseModel):
     match_reason: str = ""
     matched_query: str = ""
     core_keywords: list[str] = Field(default_factory=list)
+    global_keywords: list[str] = Field(default_factory=list)
     scene_index: int = 0
     scene_text: str = ""
     is_short: bool = False
@@ -58,7 +71,7 @@ class SourceItem(BaseModel):
 
 
 class SearchRequest(BaseModel):
-    content: str = Field(..., min_length=2, max_length=15000)
+    content: str = Field(..., min_length=2, max_length=20000)
     platforms: list[PlatformType] = Field(default_factory=lambda: ["youtube", "tiktok", "x"])
     include_substitutes: bool = True
     split_scenes: bool = True
@@ -69,6 +82,7 @@ class SearchRequest(BaseModel):
     language_mode: LanguageMode = "ja_en"
     custom_queries: Optional[list[QueryItem]] = None
     custom_scenes: Optional[list[ScenePlan]] = None
+    custom_understanding: Optional[ArticleUnderstanding] = None
 
 
 class SearchResponse(BaseModel):
@@ -76,6 +90,7 @@ class SearchResponse(BaseModel):
     created_at: str
     mode_used: str
     content: str
+    understanding: Optional[ArticleUnderstanding] = None
     scenes: list[ScenePlan]
     results: list[SourceItem]
     stats: dict

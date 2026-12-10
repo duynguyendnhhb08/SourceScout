@@ -1,17 +1,24 @@
 const SAMPLES = {
-  sukiya_scandal: `Chuỗi quán cơm bò lớn nhất Nhật Bản Sukiya gây chấn động dư luận sau khi một khách hàng phát hiện xác chuột nổi trong bát súp miso tại chi nhánh tỉnh Tottori.
+  sukiya_scandal: `Chuỗi quán cơm bò lớn nhất Nhật Bản Sukiya đang đối mặt với làn sóng khủng hoảng truyền thông nghiêm trọng sau sự cố mất vệ sinh xảy ra tại một chi nhánh ở tỉnh Tottori.
 
-Sau làn sóng phẫn nộ dữ dội trên mạng xã hội, Sukiya buộc phải lên tiếng xin lỗi công khai và quyết định đóng cửa tạm thời hàng loạt cửa hàng trên toàn quốc để tổng vệ sinh.`,
+Khi một thực khách gọi suất ăn sáng tại đây, người này tá hỏa phát hiện một con chuột chết nổi ngay trong bát súp miso vừa được mang ra.
+
+Hình ảnh chụp lại ngay lập tức lan truyền chóng mặt trên mạng xã hội X, khiến hàng triệu người dân Nhật Bản phẫn nộ và tuyên bố tẩy chay chuỗi cửa hàng này.
+
+Trước sức ép dữ dội của dư luận, công ty buộc phải ra thông báo xin lỗi công khai và quyết định đóng cửa tạm thời gần 2.000 chi nhánh trên toàn quốc để tổng vệ sinh và rà soát quy trình an toàn thực phẩm.`,
   kyoto_overtourism: `Đồng Yên giảm giá sâu đang khiến lượng du khách nước ngoài đổ về Nhật Bản tăng kỷ lục trong năm nay, đặc biệt tại các điểm nóng như Kyoto và khu vực núi Phú Sĩ.
 
-Tại phố cổ Gion và chùa Kiyomizu-dera ở Kyoto, xe buýt công cộng luôn trong tình trạng quá tải khiến người dân địa phương gặp nhiều khó khăn khi đi làm và sinh hoạt hằng ngày.`,
+Tại phố cổ Gion và chùa Kiyomizu-dera, xe buýt công cộng luôn trong tình trạng quá tải khiến người dân địa phương không thể lên xe đi làm hằng ngày.
+
+Trước tình trạng du khách trèo rào và băng qua đường nguy hiểm để chụp ảnh, chính quyền địa phương buộc phải dựng hàng rào lưới đen che tầm nhìn và siết chặt mức phạt hành vi gây rối.`,
   jp_inflation: `Giá gạo và các mặt hàng thực phẩm thiết yếu tại các siêu thị trên khắp Nhật Bản liên tục tăng cao trong thời gian gần đây khiến nhiều kệ gạo trống trơn.
 
-Nhiều hộ gia đình Nhật Bản cho biết họ phải đi săn hàng giảm giá buổi tối tại siêu thị và cắt giảm chi tiêu vì vật giá quá đắt đỏ.`,
+Nhiều hộ gia đình cho biết họ phải chờ đợi săn hàng dán tem giảm giá buổi tối và cắt giảm mạnh chi tiêu ăn uống bên ngoài vì vật giá quá đắt đỏ.`,
 };
 
 const state = {
   lastResponse: null,
+  understanding: null,
   editableScenes: [],
   planDirty: false,
   filterMatch: 'all',
@@ -255,6 +262,7 @@ async function runAnalyzeStep(autoProceedToSearch = false) {
       throw new Error(err.detail || 'Lỗi khi phân tích nội dung');
     }
     const plan = await resp.json();
+    state.understanding = plan.understanding || null;
     state.editableScenes = JSON.parse(JSON.stringify(plan.scenes || []));
     state.planDirty = false;
 
@@ -262,7 +270,8 @@ async function runAnalyzeStep(autoProceedToSearch = false) {
     document.getElementById('scenePlanBody').classList.remove('hidden');
     document.getElementById('btnTogglePlan').textContent = 'Thu gọn';
     document.getElementById('metaSummary').textContent =
-      `Đã đọc ${state.editableScenes.length} đoạn tin · ${plan.mode_used}`;
+      `Đã đọc toàn bài (${state.editableScenes.length} diễn biến) · ${plan.mode_used}`;
+    renderUnderstanding();
     renderScenePlan();
 
     if (autoProceedToSearch) {
@@ -313,6 +322,7 @@ async function runSearch(useCustomPlan = false) {
 
   if (useCustomPlan && state.editableScenes.length) {
     payload.custom_scenes = state.editableScenes;
+    if (state.understanding) payload.custom_understanding = state.understanding;
   }
 
   try {
@@ -338,6 +348,7 @@ async function runSearch(useCustomPlan = false) {
 
 function applySearchResponse(data) {
   state.lastResponse = data;
+  state.understanding = data.understanding || state.understanding;
   state.editableScenes = JSON.parse(JSON.stringify(data.scenes || []));
   state.planDirty = false;
   state.filterMatch = 'all';
@@ -391,8 +402,29 @@ function applySearchResponse(data) {
   document.getElementById('btnFilterJpNews')?.classList.remove('active');
   document.getElementById('btnFilterShock')?.classList.remove('active');
 
+  renderUnderstanding();
   renderScenePlan();
   renderResults();
+}
+
+function renderUnderstanding() {
+  const box = document.getElementById('understandingBox');
+  const u = state.understanding;
+  if (!u || (!u.global_keywords?.length && !u.headline_ja)) {
+    box.classList.add('hidden');
+    return;
+  }
+  const kwHtml = (u.global_keywords || []).map((k) => `<span class="core-kw-pill">${escapeHtml(k)}</span>`).join('');
+  box.innerHTML = `
+    <div class="understanding-head">
+      <div style="font-weight:800;font-size:13.5px;color:#fff">🎯 Đọc hiểu toàn bộ bài tin (${u.total_chars || 0} ký tự · ${u.total_beats || 1} diễn biến)</div>
+      ${u.main_subject ? `<span class="understanding-subject">Chủ thể neo toàn bài: ${escapeHtml(u.main_subject)}</span>` : ''}
+    </div>
+    ${u.headline_ja ? `<div class="understanding-ja"><strong>🇯🇵 Tóm tắt ý chính (日本語):</strong> ${escapeHtml(u.headline_ja)}</div>` : ''}
+    ${u.story_summary_vi ? `<div class="understanding-vi">${escapeHtml(u.story_summary_vi)}</div>` : ''}
+    <div class="core-kw-row"><span class="muted-sm">Từ khóa xương sống neo mọi đoạn tin:</span>${kwHtml}</div>
+  `;
+  box.classList.remove('hidden');
 }
 
 function buildQuickPlatformLinks(query) {
@@ -714,11 +746,20 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btnApplyUpdate').addEventListener('click', applyUpdateNow);
   document.getElementById('btnCheckUpdateManual').addEventListener('click', () => checkForUpdateUI(true));
 
+  const updateArticleCounter = () => {
+    const val = document.getElementById('contentInput').value.trim();
+    const paras = val ? val.split(/\n+/).filter((x) => x.trim().length > 0).length : 0;
+    document.getElementById('articleCounter').textContent = `${val.length.toLocaleString()} ký tự · ${paras} đoạn tin`;
+  };
+  document.getElementById('contentInput').addEventListener('input', updateArticleCounter);
+  updateArticleCounter();
+
   // Sample script buttons
   document.querySelectorAll('.chip-sample').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.getElementById('contentInput').value = SAMPLES[btn.dataset.sample] || '';
-      showToast('Đã nạp kịch bản mẫu — bấm "Quét tất cả nền tảng" để chạy!');
+      updateArticleCounter();
+      showToast('Đã nạp bài tin mẫu dài — bấm "⚡ Đọc & Quét ngay" hoặc "🧠 1. Đọc & Sinh từ khóa"!');
     });
   });
 
@@ -762,6 +803,7 @@ document.addEventListener('DOMContentLoaded', () => {
           scene_index: sc.scene_index,
           scene_text: sc.scene_text,
           core_keywords: sc.extracted_keywords || [],
+          global_keywords: state.understanding?.global_keywords || [],
         });
         state.planDirty = true;
         document.getElementById('btnRescanCustom').classList.remove('hidden');
